@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dungeon Hero - Structured Dungeon</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        canvas {
+            border: 1px solid black;
+            display: block;
+            margin: auto;
+        }
+        #chartContainer {
+            width: 500px;
+            margin: 20px auto;
+        }
+    </style>
+</head>
+<body>
+    <h1 style="text-align: center;">Dungeon Hero - Structured Dungeon</h1>
+    <canvas id="mazeCanvas" width="500" height="500"></canvas>
+    <div id="chartContainer">
+        <canvas id="learningChart"></canvas>
+    </div>
+    <script>
+        class DungeonHero {
+            constructor(rows, cols) {
+                this.rows = rows;
+                this.cols = cols;
+                // Generate a structured dungeon with systematically carved rooms
+                this.dungeon = this.generateDungeon();
+
+                // Hero and boss positions
+                this.hero = { x: 3, y: 3 };
+                this.boss = { x: cols - 4, y: rows - 4 };
+
+                // Q-Learning settings
+                this.qTable = {}; // state -> { up: number, down: number, left: number, right: number, attack: number }
+                this.learningRate = 0.1;  // alpha
+                this.discountFactor = 0.9; // gamma
+                this.epsilon = 0.2;        // exploration rate
+
+                // Tracking steps & episodes
+                this.actions = ["up", "down", "left", "right", "attack"];
+                this.stepsPerEpisode = [];
+                this.currentSteps = 0;
+                this.episode = 0;
+
+                // Monster logic
+                this.monsters = [];
+                this.monsterSpawnChance = 0.01;
+                this.maxMonsters = 2;
+
+                // Set up chart & start
+                this.setupChart();
+                this.drawDungeon();
+                setTimeout(() => this.moveHero(), 20);
+            }
+
+            setupChart() {
+                const ctx = document.getElementById("learningChart").getContext("2d");
+                this.chart = new Chart(ctx, {
+                    type: 'line',
+                    data: {
+                        labels: [],
+                        datasets: [{
+                            label: 'Steps per Episode',
+                            data: [],
+                            borderColor: 'blue',
+                            borderWidth: 2,
+                            fill: false
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        scales: {
+                            x: {
+                                title: { display: true, text: 'Episode' }
+                            },
+                            y: {
+                                title: { display: true, text: 'Steps' }
+                            }
+                        }
+                    }
+                });
+            }
+
+            updateChart() {
+                this.chart.data.labels.push(this.episode);
+                this.chart.data.datasets[0].data.push(this.currentSteps);
+                this.chart.update();
+            }
+
+            // Generate a structured dungeon:
+            // We'll create a grid of rooms, each systematically carved.
+            // Then carve corridors to ensure connectivity.
+            generateDungeon() {
+                let dungeon = Array.from({ length: this.rows }, () => Array(this.cols).fill(1));
+
+                // Define how many rooms horizontally and vertically.
+                // We'll carve each room systematically.
+                let roomRows = 5; // divides the grid into 5 row bands
+                let roomCols = 5; // divides the grid into 5 col bands
+
+                // figure each room dimension (approx)
+                let roomHeight = Math.floor(this.rows / roomRows);
+                let roomWidth = Math.floor(this.cols / roomCols);
+
+                for(let r = 0; r < roomRows; r++) {
+                    for(let c = 0; c < roomCols; c++) {
+                        let startY = r * roomHeight + 2;
+                        let startX = c * roomWidth + 2;
+                        // carve a smaller region within each cell
+                        let carveH = roomHeight - 4;
+                        let carveW = roomWidth - 4;
+
+                        for(let ry = 0; ry < carveH; ry++) {
+                            for(let rx = 0; rx < carveW; rx++) {
+                                let ny = startY + ry;
+                                let nx = startX + rx;
+                                if(ny < this.rows && nx < this.cols) {
+                                    dungeon[ny][nx] = 0;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Now carve corridors between the rooms systematically
+                // horizontal corridors
+                for(let r = 0; r < roomRows; r++) {
+                    for(let c = 0; c < roomCols - 1; c++) {
+                        let corridorY = Math.floor(r * roomHeight + roomHeight/2);
+                        let startX = Math.floor(c * roomWidth + roomWidth/2);
+                        let endX = Math.floor((c+1)*roomWidth + roomWidth/2);
+                        this.createHallway(dungeon, startX, corridorY, endX, corridorY);
+                    }
+                }
+                // vertical corridors
+                for(let c = 0; c < roomCols; c++) {
+                    for(let r = 0; r < roomRows - 1; r++) {
+                        let corridorX = Math.floor(c * roomWidth + roomWidth/2);
+                        let startY = Math.floor(r * roomHeight + roomHeight/2);
+                        let endY = Math.floor((r+1)*roomHeight + roomHeight/2);
+                        this.createHallway(dungeon, corridorX, startY, corridorX, endY);
+                    }
+                }
+
+                // Ensure path from (3,3) to boss
+                this.createHallway(dungeon, 3, 3, this.cols - 4, this.rows - 4);
+
+                return dungeon;
+            }
+
+            createHallway(dungeon, x1, y1, x2, y2) {
+                let x = x1;
+                let y = y1;
+                while (x !== x2 || y !== y2) {
+                    dungeon[y][x] = 0;
+                    if (x < x2) x++;
+                    else if (x > x2) x--;
+                    if (y < y2) y++;
+                    else if (y > y2) y--;
+                }
+            }
+
+            spawnMonster() {
+                if (this.monsters.length >= this.maxMonsters) return;
+                let monsterX, monsterY;
+                let attempts = 0;
+                while (attempts < 100) {
+                    monsterX = Math.floor(Math.random() * this.cols);
+                    monsterY = Math.floor(Math.random() * this.rows);
+                    if (
+                        this.dungeon[monsterY] && this.dungeon[monsterY][monsterX] === 0 &&
+                        !(monsterX === this.hero.x && monsterY === this.hero.y) &&
+                        !(monsterX === this.boss.x && monsterY === this.boss.y)
+                    ) {
+                        this.monsters.push({ x: monsterX, y: monsterY });
+                        break;
+                    }
+                    attempts++;
+                }
+            }
+
+            moveMonsters() {
+                for (let m of this.monsters) {
+                    let dx = 0;
+                    let dy = 0;
+                    if (Math.random() < 0.5) {
+                        dx = Math.sign(this.hero.x - m.x);
+                        dy = Math.sign(this.hero.y - m.y);
+                    } else {
+                        let dir = Math.floor(Math.random() * 4);
+                        if (dir === 0) dy = -1;
+                        else if (dir === 1) dy = 1;
+                        else if (dir === 2) dx = -1;
+                        else if (dir === 3) dx = 1;
+                    }
+                    let newX = m.x + dx;
+                    let newY = m.y + dy;
+                    if (
+                        newX >= 0 && newX < this.cols &&
+                        newY >= 0 && newY < this.rows &&
+                        this.dungeon[newY][newX] === 0
+                    ) {
+                        m.x = newX;
+                        m.y = newY;
+                    }
+                }
+            }
+
+            getState() {
+                return `${this.hero.x},${this.hero.y}`;
+            }
+
+            getReward(newX, newY, action, attackedMonster) {
+                if (newX === this.boss.x && newY === this.boss.y) {
+                    return 100;
+                }
+                if (attackedMonster) {
+                    return 20;
+                }
+                for (let mon of this.monsters) {
+                    if (mon.x === newX && mon.y === newY) {
+                        return -50;
+                    }
+                }
+                return -1;
+            }
+
+            updateQTable(state, action, reward, nextState) {
+                if (!this.qTable[state]) {
+                    this.qTable[state] = { up: 0, down: 0, left: 0, right: 0, attack: 0 };
+                }
+                if (!this.qTable[nextState]) {
+                    this.qTable[nextState] = { up: 0, down: 0, left: 0, right: 0, attack: 0 };
+                }
+                let oldVal = this.qTable[state][action];
+                let nextMax = Math.max(...Object.values(this.qTable[nextState]));
+                let newVal = oldVal + this.learningRate * (reward + this.discountFactor * nextMax - oldVal);
+                this.qTable[state][action] = newVal;
+            }
+
+            chooseAction(state) {
+                if (!this.qTable[state]) {
+                    this.qTable[state] = { up: 0, down: 0, left: 0, right: 0, attack: 0 };
+                }
+                if (Math.random() < this.epsilon) {
+                    return this.actions[Math.floor(Math.random() * this.actions.length)];
+                } else {
+                    let bestAction = "up";
+                    let bestVal = this.qTable[state].up;
+                    for (let act of this.actions) {
+                        if (this.qTable[state][act] > bestVal) {
+                            bestVal = this.qTable[state][act];
+                            bestAction = act;
+                        }
+                    }
+                    return bestAction;
+                }
+            }
+
+            moveHero() {
+                this.currentSteps++;
+                if (Math.random() < this.monsterSpawnChance) {
+                    this.spawnMonster();
+                }
+                this.moveMonsters();
+
+                let state = this.getState();
+                let action = this.chooseAction(state);
+                let newX = this.hero.x;
+                let newY = this.hero.y;
+                let attackedMonster = false;
+
+                if (action === "attack") {
+                    for (let i = this.monsters.length - 1; i >= 0; i--) {
+                        let mon = this.monsters[i];
+                        if (Math.abs(mon.x - this.hero.x) <= 1 && Math.abs(mon.y - this.hero.y) <= 1) {
+                            this.monsters.splice(i, 1);
+                            attackedMonster = true;
+                        }
+                    }
+                } else {
+                    if (action === "up" && this.hero.y > 0 && this.dungeon[this.hero.y - 1][this.hero.x] === 0) newY--;
+                    if (action === "down" && this.hero.y < this.rows - 1 && this.dungeon[this.hero.y + 1][this.hero.x] === 0) newY++;
+                    if (action === "left" && this.hero.x > 0 && this.dungeon[this.hero.y][this.hero.x - 1] === 0) newX--;
+                    if (action === "right" && this.hero.x < this.cols - 1 && this.dungeon[this.hero.y][this.hero.x + 1] === 0) newX++;
+                }
+
+                let reward = this.getReward(newX, newY, action, attackedMonster);
+                let nextState = `${newX},${newY}`;
+                this.updateQTable(state, action, reward, nextState);
+                this.hero = { x: newX, y: newY };
+                this.drawDungeon();
+
+                if (newX === this.boss.x && newY === this.boss.y) {
+                    this.stepsPerEpisode.push(this.currentSteps);
+                    this.episode++;
+                    this.updateChart();
+                    this.resetHero();
+                } else {
+                    setTimeout(() => this.moveHero(), 20);
+                }
+            }
+
+            resetHero() {
+                this.currentSteps = 0;
+                this.hero = { x: 3, y: 3 };
+                this.monsters = [];
+                this.drawDungeon();
+                setTimeout(() => this.moveHero(), 100);
+            }
+
+            drawDungeon() {
+                const canvas = document.getElementById("mazeCanvas");
+                const ctx = canvas.getContext("2d");
+                ctx.clearRect(0, 0, 500, 500);
+                let cellSize = 500 / this.rows;
+                for (let i = 0; i < this.rows; i++) {
+                    for (let j = 0; j < this.cols; j++) {
+                        ctx.fillStyle = this.dungeon[i][j] === 1 ? "black" : "white";
+                        ctx.fillRect(j * cellSize, i * cellSize, cellSize, cellSize);
+                    }
+                }
+
+                // Draw boss
+                ctx.fillStyle = "red";
+                ctx.fillRect(this.boss.x * cellSize, this.boss.y * cellSize, cellSize, cellSize);
+
+                // Draw hero
+                ctx.fillStyle = "blue";
+                ctx.fillRect(this.hero.x * cellSize, this.hero.y * cellSize, cellSize, cellSize);
+
+                // Draw monsters
+                ctx.fillStyle = "green";
+                for (let m of this.monsters) {
+                    ctx.fillRect(m.x * cellSize, m.y * cellSize, cellSize, cellSize);
+                }
+            }
+        }
+
+        // Instantiate & start
+        const dungeonGame = new DungeonHero(125, 125);
+    </script>
+</body>
+</html>
+

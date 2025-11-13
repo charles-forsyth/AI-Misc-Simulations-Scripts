@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Spy Hunter - 4-Directional AI Movement</title>
+    <style>
+        /* Reset default styling */
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            background: linear-gradient(180deg, #222, #555);
+            font-family: Arial, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            color: #fff;
+        }
+        h1 {
+            margin: 1rem;
+            text-shadow: 1px 1px 2px #000;
+        }
+        .gameArea {
+            display: flex;
+            flex-direction: row;
+            gap: 1rem;
+        }
+        .canvas-container {
+            position: relative;
+            border: 2px solid #fff;
+            box-shadow: 0 0 10px #000;
+        }
+        #gameCanvas {
+            background: #222;
+            display: block;
+        }
+        .scoreboard {
+            min-width: 200px;
+            padding: 1rem;
+            background: rgba(0,0,0,0.3);
+            border: 2px solid #fff;
+            box-shadow: 0 0 10px #000;
+        }
+        .scoreboard h2 {
+            margin-bottom: 0.5rem;
+        }
+        .scoreboard ul {
+            list-style: none;
+            margin-top: 0.5rem;
+        }
+        .scoreboard li {
+            margin-bottom: 0.3rem;
+        }
+    </style>
+</head>
+<body>
+    <h1>Spy Hunter (4-Directional AI Movement)</h1>
+    <div class="gameArea">
+        <div class="canvas-container">
+            <canvas id="gameCanvas" width="400" height="800"></canvas>
+        </div>
+        <div class="scoreboard">
+            <h2>Score</h2>
+            <p id="score">0</p>
+            <h2>Lives</h2>
+            <p id="lives">3</p>
+            <h2>Top Scores</h2>
+            <ul id="topScores"></ul>
+        </div>
+    </div>
+
+    <script>
+    /*
+       Spy Hunter with 4-directional AI movement:
+       - The player can move freely in both X and Y.
+       - The background scrolls downward (roadScroll) to simulate forward motion.
+       - Enemies spawn at the bottom and move upward.
+       - Player's AI tries to chase or align with enemies in both X and Y.
+         The player can also shoot and ram.
+       - Enemies can shoot back, or try to ram.
+    */
+
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const scoreDisplay = document.getElementById('score');
+    const livesDisplay = document.getElementById('lives');
+    const topScoresList = document.getElementById('topScores');
+
+    const W = canvas.width;
+    const H = canvas.height;
+
+    // keep track of top 5 scores
+    let topScores = [];
+    function updateTopScores(newScore) {
+        topScores.push(newScore);
+        topScores.sort((a,b) => b - a);
+        if(topScores.length > 5) {
+            topScores.length = 5;
+        }
+        topScoresList.innerHTML = '';
+        for(const s of topScores) {
+            const li = document.createElement('li');
+            li.textContent = s;
+            topScoresList.appendChild(li);
+        }
+    }
+
+    // The player can move anywhere on the screen.
+    const player = {
+        x: W * 0.5,   // start center
+        y: H * 0.7,   // start near bottom
+        width: 30,
+        height: 50,
+        speed: 2.5,   // used for AI movement in x and y
+        lives: 3,
+        score: 0,
+        shootCooldown: 0
+    };
+
+    // road scrolling downward
+    let roadScroll = 0;
+    const roadSpeed = 2; // how fast the road scrolls
+
+    // arrays for enemies, bullets, etc.
+    let enemies = [];
+    let bullets = [];
+    let enemyBullets = [];
+
+    // spawn intervals
+    const enemySpawnInterval = 1500;
+    let lastEnemySpawnTime = 0;
+
+    // AI intervals
+    const aiInterval = 300;
+    let lastAiDecision = 0;
+
+    function resetGame() {
+        updateTopScores(player.score);
+        player.x = W * 0.5;
+        player.y = H * 0.7;
+        player.lives = 3;
+        player.score = 0;
+        player.shootCooldown = 0;
+        enemies = [];
+        bullets = [];
+        enemyBullets = [];
+        roadScroll = 0;
+    }
+
+    // spawn enemy from bottom, traveling upward.
+    function spawnEnemy() {
+        const ex = 50 + Math.random()*(W-100);
+        const ey = H + 60; // below the screen
+        // negative speed => upward
+        const espeed = -(2 + Math.random()*2);
+        enemies.push({
+            x: ex,
+            y: ey,
+            width: 30,
+            height: 50,
+            speed: espeed,
+            shootCooldown: 1000
+        });
+    }
+
+    function isColliding(a,b) {
+        return (
+            a.x < b.x + b.width &&
+            a.x + a.width > b.x &&
+            a.y < b.y + b.height &&
+            a.y + a.height > b.y
+        );
+    }
+
+    // main update function
+    function update(dt, timestamp) {
+        // road scroll downward
+        roadScroll += roadSpeed;
+        if(roadScroll>H) roadScroll -= H;
+
+        // AI for player
+        if(timestamp - lastAiDecision > aiInterval) {
+            playerAi();
+            lastAiDecision = timestamp;
+        }
+        // move player in x,y based on AI target
+        updatePlayerPosition(dt);
+
+        // spawn enemies
+        const now = performance.now();
+        if(now - lastEnemySpawnTime > enemySpawnInterval) {
+            spawnEnemy();
+            lastEnemySpawnTime = now;
+        }
+
+        // update bullet cooldown
+        if(player.shootCooldown>0) {
+            player.shootCooldown -= dt;
+            if(player.shootCooldown<0) player.shootCooldown=0;
+        }
+
+        // update bullets (go upward => y -= speed)
+        for(const b of bullets) {
+            b.y -= b.speed;
+        }
+        bullets = bullets.filter(b => b.y>-50);
+
+        // update enemy bullets (downward => y += speed)
+        for(const eb of enemyBullets) {
+            eb.y += eb.speed;
+        }
+        enemyBullets = enemyBullets.filter(eb => eb.y<H+50);
+
+        // update enemies
+        for(const e of enemies) {
+            e.y += e.speed; // negative => up
+            enemyAi(e, dt);
+            // check collision with player => ramming
+            if(isColliding(e,player)) {
+                // push them apart
+                if(e.x<player.x) {
+                    e.x -= 1;
+                } else {
+                    e.x += 1;
+                }
+                // reduce player lives
+                player.lives -= 0.02;
+            }
+        }
+        enemies = enemies.filter(e => e.y>-80);
+
+        // bullet collisions
+        for(const b of bullets) {
+            for(const e of enemies) {
+                if(isColliding(b,e)) {
+                    e.y=-9999;
+                    b.y=-9999;
+                    player.score+=50;
+                }
+            }
+        }
+        // enemy bullet collisions with player
+        for(const eb of enemyBullets) {
+            if(isColliding(eb, player)) {
+                player.lives-=1;
+                eb.y=99999;
+            }
+        }
+
+        // filter destroyed
+        enemies=enemies.filter(e => e.y>-9999);
+        bullets=bullets.filter(b => b.y>-9999);
+        enemyBullets=enemyBullets.filter(eb=>eb.y<99999);
+
+        if(player.lives<1) {
+            resetGame();
+        }
+
+        // increment score by dt
+        player.score+=dt*0.01;
+    }
+
+    // new approach: we have a target position the AI sets. We'll approach it.
+    let aiTarget = {x:W*0.5, y:H*0.3}; // default
+
+    function updatePlayerPosition(dt) {
+        // the player tries to approach (aiTarget.x, aiTarget.y) at some speed.
+        // convert dt to seconds
+        const seconds = dt/1000;
+        // max distance we can move this frame
+        const maxDist = player.speed * 50 * seconds; // 50 is an arbitrary multiplier to allow decent speed.
+
+        // compute difference
+        const dx = aiTarget.x - player.x;
+        const dy = aiTarget.y - player.y;
+        const dist = Math.hypot(dx,dy);
+        if(dist>0.1) {
+            // move a fraction
+            const step = Math.min(dist, maxDist);
+            // direction
+            const nx=dx/dist;
+            const ny=dy/dist;
+            player.x+=nx*step;
+            player.y+=ny*step;
+        }
+
+        // clamp in screen
+        if(player.x<0) player.x=0;
+        if(player.x+player.width>W) player.x=W-player.width;
+        if(player.y<0) player.y=0;
+        if(player.y+player.height>H) player.y=H-player.height;
+    }
+
+    function playerAi() {
+        // find the closest enemy anywhere on screen.
+        let closestEnemy=null;
+        let closestDist=999999;
+        for(const e of enemies) {
+            const dx = e.x - player.x;
+            const dy = e.y - player.y;
+            const dist = Math.hypot(dx,dy);
+            if(dist<closestDist) {
+                closestDist=dist;
+                closestEnemy=e;
+            }
+        }
+        if(closestEnemy) {
+            // set our target to the enemy's position minus a small offset, so we try to approach.
+            aiTarget.x=closestEnemy.x;
+            aiTarget.y=closestEnemy.y+100; // slightly behind them, so we can ram from behind?
+
+            // if the enemy is above us, we might want to shoot.
+            if(closestEnemy.y<player.y && Math.abs(closestEnemy.x-player.x)<40) {
+                if(player.shootCooldown<=0) {
+                    shootPlayerBullet();
+                }
+            }
+        } else {
+            // no enemies, just stay near the top a bit.
+            aiTarget.x=W*0.5;
+            aiTarget.y=H*0.3;
+        }
+    }
+
+    function shootPlayerBullet() {
+        bullets.push({
+            x: player.x+player.width*0.5-3,
+            y: player.y,
+            width:6,
+            height:10,
+            speed:10
+        });
+        player.shootCooldown=500; //ms
+    }
+
+    // enemy AI: if player is behind them (player.y>e.y), maybe shoot backward.
+    function enemyAi(e, dt) {
+        e.shootCooldown-=dt;
+        if(e.shootCooldown<0) e.shootCooldown=0;
+        // check if player is behind them.
+        if(player.y>e.y) {
+            if(Math.abs(player.x-e.x)<40) {
+                if(e.shootCooldown<=0) {
+                    shootEnemyBullet(e);
+                    e.shootCooldown=1500;
+                }
+            } else {
+                // maybe do slight horizontal movement to attempt ram.
+                if(Math.abs(player.y-e.y)<100) {
+                    if(player.x>e.x) {
+                        e.x+=0.5;
+                    } else {
+                        e.x-=0.5;
+                    }
+                }
+            }
+        }
+    }
+
+    function shootEnemyBullet(e) {
+        // bullet downward
+        enemyBullets.push({
+            x: e.x+e.width*0.5-3,
+            y: e.y+e.height,
+            width:6,
+            height:10,
+            speed:7
+        });
+    }
+
+    function draw() {
+        // fill road background
+        ctx.fillStyle='#444';
+        ctx.fillRect(0,0,W,H);
+
+        // stripes
+        ctx.strokeStyle='#fff';
+        ctx.lineWidth=5;
+        ctx.setLineDash([20,20]);
+        ctx.lineDashOffset=roadScroll;
+        ctx.beginPath();
+        ctx.moveTo(W/2,0);
+        ctx.lineTo(W/2,H);
+        ctx.stroke();
+        ctx.closePath();
+
+        // player
+        ctx.fillStyle='#0f0';
+        ctx.fillRect(player.x,player.y,player.width,player.height);
+
+        // bullets
+        ctx.fillStyle='#ff0';
+        for(const b of bullets) {
+            ctx.fillRect(b.x,b.y,b.width,b.height);
+        }
+
+        // enemies
+        ctx.fillStyle='#f00';
+        for(const e of enemies) {
+            ctx.fillRect(e.x,e.y,e.width,e.height);
+        }
+
+        // enemy bullets
+        ctx.fillStyle='#fff';
+        for(const eb of enemyBullets) {
+            ctx.fillRect(eb.x,eb.y,eb.width,eb.height);
+        }
+
+        // UI
+        scoreDisplay.textContent=Math.floor(player.score);
+        livesDisplay.textContent=Math.floor(player.lives);
+    }
+
+    let lastTime=0;
+    function gameLoop(timestamp){
+        const dt=timestamp-lastTime;
+        lastTime=timestamp;
+        update(dt,timestamp);
+        draw();
+        requestAnimationFrame(gameLoop);
+    }
+
+    resetGame();
+    requestAnimationFrame(gameLoop);
+    </script>
+</body>
+</html>

@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Slow Roads Simulation Demo</title>
+    <style>
+      body { margin: 0; overflow: hidden; }
+      canvas { display: block; background: #87ceeb; } /* Sky blue background */
+    </style>
+  </head>
+  <body>
+    <canvas id="gameCanvas"></canvas>
+    <script>
+      // Basic canvas setup
+      const canvas = document.getElementById('gameCanvas');
+      const ctx = canvas.getContext('2d');
+
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+
+      // Car properties
+      const car = {
+        x: canvas.width / 2,
+        y: canvas.height / 2, // Keep the car centered vertically
+        width: 40,
+        height: 80,
+        color: 'red',
+        speed: 5,
+        dx: 0
+      };
+
+      // Road properties
+      const road = {
+        width: canvas.width / 3,
+        x: (canvas.width - canvas.width / 3) / 2,
+        color: '#333'
+      };
+
+      // Scenery elements
+      let trees = [];
+      function generateTrees() {
+        trees = [];
+        for (let i = 0; i < 50; i++) {
+          trees.push({
+            x: Math.random() * road.x,
+            y: Math.random() * canvas.height,
+            width: 20,
+            height: 50,
+            color: '#006400'
+          });
+          trees.push({
+            x: road.x + road.width + Math.random() * (canvas.width - (road.x + road.width)),
+            y: Math.random() * canvas.height,
+            width: 20,
+            height: 50,
+            color: '#006400'
+          });
+        }
+      }
+      generateTrees();
+
+      const clouds = [];
+      for (let i = 0; i < 10; i++) {
+        clouds.push({
+          x: Math.random() * canvas.width,
+          y: Math.random() * canvas.height / 3,
+          radius: 30 + Math.random() * 20,
+          color: '#FFFFFF'
+        });
+      }
+
+      // Keyboard controls
+      const keys = {};
+      document.addEventListener('keydown', (e) => {
+        keys[e.key] = true;
+      });
+      document.addEventListener('keyup', (e) => {
+        keys[e.key] = false;
+      });
+
+      function drawRoad() {
+        ctx.fillStyle = road.color;
+        ctx.fillRect(road.x, 0, road.width, canvas.height);
+      }
+
+      function drawGrass() {
+        ctx.fillStyle = '#228B22'; // Grass green
+        ctx.fillRect(0, 0, road.x, canvas.height);
+        ctx.fillRect(road.x + road.width, 0, canvas.width - (road.x + road.width), canvas.height);
+      }
+
+      function drawCar() {
+        ctx.fillStyle = car.color;
+        ctx.fillRect(car.x, car.y, car.width, car.height);
+      }
+
+      function drawTrees() {
+        trees.forEach(tree => {
+          ctx.fillStyle = tree.color;
+          ctx.fillRect(tree.x, tree.y, tree.width, tree.height);
+        });
+      }
+
+      function drawClouds() {
+        clouds.forEach(cloud => {
+          ctx.fillStyle = cloud.color;
+          ctx.beginPath();
+          ctx.arc(cloud.x, cloud.y, cloud.radius, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      }
+
+      function updateScenery() {
+        // Move scenery downward to simulate car moving forward
+        trees.forEach(tree => {
+          tree.y += car.speed;
+          if (tree.y > canvas.height) {
+            tree.y = 0;
+            tree.x = Math.random() * (tree.x < road.x ? road.x : (canvas.width - (road.x + road.width)) + road.x + road.width);
+          }
+        });
+        clouds.forEach(cloud => {
+          cloud.y += car.speed * 0.1; // Slower speed for parallax effect
+          if (cloud.y > canvas.height / 3) {
+            cloud.y = 0;
+            cloud.x = Math.random() * canvas.width;
+          }
+        });
+      }
+
+      function updateCar() {
+        if (keys['ArrowLeft'] || keys['a']) {
+          car.dx = -car.speed;
+        } else if (keys['ArrowRight'] || keys['d']) {
+          car.dx = car.speed;
+        } else {
+          car.dx = 0;
+        }
+
+        car.x += car.dx;
+
+        // Prevent the car from going off-road
+        if (car.x < road.x) car.x = road.x;
+        if (car.x + car.width > road.x + road.width) car.x = road.x + road.width - car.width;
+      }
+
+      function gameLoop() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        drawGrass();
+        drawRoad();
+        drawTrees();
+        drawClouds();
+        updateScenery();
+        updateCar();
+        drawCar();
+
+        requestAnimationFrame(gameLoop);
+      }
+
+      // Adjust canvas size on resize
+      window.addEventListener('resize', () => {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        road.width = canvas.width / 3;
+        road.x = (canvas.width - road.width) / 2;
+        generateTrees(); // Regenerate trees on resize
+      });
+
+      gameLoop();
+    </script>
+  </body>
+</html>

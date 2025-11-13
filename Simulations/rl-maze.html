@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Maze Navigation - Reinforcement Learning</title>
+    <style>
+        canvas {
+            border: 1px solid black;
+            display: block;
+            margin: auto;
+        }
+        #log {
+            width: 500px;
+            height: 200px;
+            border: 1px solid black;
+            overflow-y: scroll;
+            margin: 10px auto;
+            padding: 5px;
+        }
+    </style>
+</head>
+<body>
+    <h1 style="text-align: center;">Maze Navigation - Reinforcement Learning</h1>
+    <canvas id="mazeCanvas" width="500" height="500"></canvas>
+    <div id="log"></div>
+    <script>
+        function logMessage(message) {
+            const logDiv = document.getElementById("log");
+            const logEntry = document.createElement("div");
+            logEntry.textContent = message;
+            logDiv.appendChild(logEntry);
+            logDiv.scrollTop = logDiv.scrollHeight;
+        }
+
+        class MazeNavigation {
+            constructor(rows, cols) {
+                this.rows = rows;
+                this.cols = cols;
+                this.maze = this.generateMaze();
+                this.mouse = { x: 1, y: 1 };
+                this.targetPos = { x: cols - 2, y: rows - 2 };
+                this.qTable = {};
+                this.learningRate = 0.1;
+                this.discountFactor = 0.9;
+                this.epsilon = 0.1;
+                this.actions = ["up", "down", "left", "right"];
+            }
+
+            generateMaze() {
+                let maze = Array.from({ length: this.rows }, () => Array(this.cols).fill(0));
+                for (let i = 0; i < this.rows; i++) {
+                    for (let j = 0; j < this.cols; j++) {
+                        if (Math.random() < 0.3) maze[i][j] = 1;
+                    }
+                }
+                maze[1][1] = 0;
+                maze[this.rows - 2][this.cols - 2] = 0;
+                return maze;
+            }
+
+            drawMaze(ctx) {
+                ctx.clearRect(0, 0, 500, 500);
+                let cellSize = 500 / this.rows;
+                for (let i = 0; i < this.rows; i++) {
+                    for (let j = 0; j < this.cols; j++) {
+                        if (this.maze[i][j] === 1) {
+                            ctx.fillStyle = "black";
+                            ctx.fillRect(j * cellSize, i * cellSize, cellSize, cellSize);
+                        }
+                    }
+                }
+                ctx.fillStyle = "red";
+                ctx.fillRect(this.targetPos.x * cellSize, this.targetPos.y * cellSize, cellSize, cellSize);
+                ctx.fillStyle = "blue";
+                ctx.fillRect(this.mouse.x * cellSize, this.mouse.y * cellSize, cellSize, cellSize);
+            }
+
+            getState() {
+                return `${this.mouse.x},${this.mouse.y}`;
+            }
+
+            getReward() {
+                if (this.mouse.x === this.targetPos.x && this.mouse.y === this.targetPos.y) {
+                    return 100;
+                }
+                return -1;
+            }
+
+            chooseAction(state) {
+                if (Math.random() < this.epsilon) {
+                    return this.actions[Math.floor(Math.random() * this.actions.length)];
+                }
+                if (!this.qTable[state]) {
+                    this.qTable[state] = { up: 0, down: 0, left: 0, right: 0 };
+                }
+                let bestAction = Object.keys(this.qTable[state]).reduce((a, b) => this.qTable[state][a] > this.qTable[state][b] ? a : b);
+                return bestAction;
+            }
+
+            updateQTable(state, action, reward, nextState) {
+                if (!this.qTable[state]) {
+                    this.qTable[state] = { up: 0, down: 0, left: 0, right: 0 };
+                }
+                if (!this.qTable[nextState]) {
+                    this.qTable[nextState] = { up: 0, down: 0, left: 0, right: 0 };
+                }
+                let maxNextQ = Math.max(...Object.values(this.qTable[nextState]));
+                this.qTable[state][action] += this.learningRate * (reward + this.discountFactor * maxNextQ - this.qTable[state][action]);
+            }
+
+            moveMouse() {
+                let state = this.getState();
+                let action = this.chooseAction(state);
+                let newPos = { x: this.mouse.x, y: this.mouse.y };
+                if (action === "up" && this.mouse.y > 0 && this.maze[this.mouse.y - 1][this.mouse.x] === 0) newPos.y--;
+                if (action === "down" && this.mouse.y < this.rows - 1 && this.maze[this.mouse.y + 1][this.mouse.x] === 0) newPos.y++;
+                if (action === "left" && this.mouse.x > 0 && this.maze[this.mouse.y][this.mouse.x - 1] === 0) newPos.x--;
+                if (action === "right" && this.mouse.x < this.cols - 1 && this.maze[this.mouse.y][this.mouse.x + 1] === 0) newPos.x++;
+                
+                let reward = this.getReward();
+                let nextState = `${newPos.x},${newPos.y}`;
+                this.updateQTable(state, action, reward, nextState);
+                this.mouse = newPos;
+                this.drawMaze(ctx);
+                
+                if (this.mouse.x === this.targetPos.x && this.mouse.y === this.targetPos.y) {
+                    logMessage("Mouse reached the target!");
+                    setTimeout(() => this.reset(), 1000);
+                } else {
+                    setTimeout(() => this.moveMouse(), 100);
+                }
+            }
+
+            reset() {
+                this.mouse = { x: 1, y: 1 };
+                this.drawMaze(ctx);
+                setTimeout(() => this.moveMouse(), 100);
+            }
+        }
+
+        const canvas = document.getElementById("mazeCanvas");
+        const ctx = canvas.getContext("2d");
+        const mazeGame = new MazeNavigation(25, 25);
+        mazeGame.drawMaze(ctx);
+        setTimeout(() => mazeGame.moveMouse(), 1000);
+    </script>
+</body>
+</html>
+

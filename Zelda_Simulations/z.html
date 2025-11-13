@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Zelda‑Inspired Quest</title>
+    <style>
+      canvas {
+        background: #333;
+        display: block;
+        margin: 0 auto;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="gameCanvas" width="640" height="480"></canvas>
+    <script>
+      // Get canvas and context
+      const canvas = document.getElementById("gameCanvas");
+      const ctx = canvas.getContext("2d");
+
+      // Game state
+      let gameOver = false;
+      let win = false;
+
+      // Input tracking
+      const keysPressed = {};
+      document.addEventListener("keydown", (e) => {
+        keysPressed[e.key] = true;
+        // Trigger attack on spacebar press
+        if (e.key === " ") {
+          attack();
+        }
+      });
+      document.addEventListener("keyup", (e) => {
+        keysPressed[e.key] = false;
+      });
+
+      // Simple AABB collision detection
+      function isColliding(a, b) {
+        return (
+          a.x < b.x + b.width &&
+          a.x + a.width > b.x &&
+          a.y < b.y + b.height &&
+          a.y + a.height > b.y
+        );
+      }
+
+      // The player (Lynk)
+      const player = {
+        x: 50,
+        y: 50,
+        width: 32,
+        height: 32,
+        color: "green",
+        speed: 2,
+        keysCollected: 0,
+      };
+
+      // The door (exit) is placed at the right wall.
+      const door = {
+        x: canvas.width - 50,
+        y: canvas.height / 2 - 40,
+        width: 30,
+        height: 80,
+        color: "blue",
+      };
+
+      // Define obstacles (pillars, tables, etc.)
+      const obstacles = [
+        { x: 200, y: 150, width: 50, height: 50 },  // Pillar
+        { x: 350, y: 300, width: 80, height: 40 },  // Table
+        { x: 100, y: 350, width: 40, height: 40 },  // Pillar
+        { x: 400, y: 100, width: 60, height: 60 },  // Table/Pillar
+      ];
+
+      // Create enemies
+      const enemies = [];
+      const numEnemies = 10;
+      // Randomly choose 5 of these enemies to carry keys.
+      const keyCarrierIndices = [];
+      while (keyCarrierIndices.length < 5) {
+        const randIndex = Math.floor(Math.random() * numEnemies);
+        if (!keyCarrierIndices.includes(randIndex)) {
+          keyCarrierIndices.push(randIndex);
+        }
+      }
+      for (let i = 0; i < numEnemies; i++) {
+        const enemy = {
+          x: Math.random() * (canvas.width - 32),
+          y: Math.random() * (canvas.height - 32),
+          width: 32,
+          height: 32,
+          color: "red",
+          speed: 1.5,
+          angle: Math.random() * Math.PI * 2,
+          changeDirectionTimer: Math.floor(Math.random() * 100) + 50,
+          keyCarrier: keyCarrierIndices.includes(i),
+        };
+        enemies.push(enemy);
+      }
+
+      // Keys that drop from defeated enemies.
+      const keys = [];
+
+      // Attack mechanism: when space is pressed, check if any enemy is close enough.
+      function attack() {
+        const attackRadius = 40; // attack effective radius (in pixels)
+        // Loop backwards to safely remove defeated enemies.
+        for (let i = enemies.length - 1; i >= 0; i--) {
+          const enemy = enemies[i];
+          const enemyCenterX = enemy.x + enemy.width / 2;
+          const enemyCenterY = enemy.y + enemy.height / 2;
+          const playerCenterX = player.x + player.width / 2;
+          const playerCenterY = player.y + player.height / 2;
+          const dx = enemyCenterX - playerCenterX;
+          const dy = enemyCenterY - playerCenterY;
+          const distance = Math.sqrt(dx * dx + dy * dy);
+          if (distance < attackRadius) {
+            // Remove the enemy
+            enemies.splice(i, 1);
+            // If enemy was carrying a key, drop it at this position.
+            if (enemy.keyCarrier) {
+              keys.push({
+                x: enemy.x,
+                y: enemy.y,
+                width: 16,
+                height: 16,
+                color: "gold",
+              });
+            }
+          }
+        }
+      }
+
+      // Update player based on arrow or WASD input.
+      function updatePlayer() {
+        let prevX = player.x;
+        let prevY = player.y;
+        if (keysPressed["ArrowUp"] || keysPressed["w"]) {
+          player.y -= player.speed;
+        }
+        if (keysPressed["ArrowDown"] || keysPressed["s"]) {
+          player.y += player.speed;
+        }
+        if (keysPressed["ArrowLeft"] || keysPressed["a"]) {
+          player.x -= player.speed;
+        }
+        if (keysPressed["ArrowRight"] || keysPressed["d"]) {
+          player.x += player.speed;
+        }
+
+        // Prevent player from leaving the canvas.
+        if (player.x < 0) player.x = 0;
+        if (player.y < 0) player.y = 0;
+        if (player.x + player.width > canvas.width)
+          player.x = canvas.width - player.width;
+        if (player.y + player.height > canvas.height)
+          player.y = canvas.height - player.height;
+
+        // Check collision with obstacles; if collided, revert movement.
+        for (let obs of obstacles) {
+          if (isColliding(player, obs)) {
+            player.x = prevX;
+            player.y = prevY;
+            break;
+          }
+        }
+
+        // Check if player collects any dropped keys.
+        for (let i = keys.length - 1; i >= 0; i--) {
+          if (isColliding(player, keys[i])) {
+            player.keysCollected++;
+            keys.splice(i, 1);
+          }
+        }
+
+        // Check collision with door; if player has 5 or more keys, they win.
+        if (isColliding(player, door) && player.keysCollected >= 5) {
+          win = true;
+          gameOver = true;
+        }
+      }
+
+      // Update enemy movements.
+      function updateEnemies() {
+        enemies.forEach((enemy) => {
+          // Countdown timer for changing direction.
+          enemy.changeDirectionTimer--;
+          if (enemy.changeDirectionTimer <= 0) {
+            enemy.angle = Math.random() * Math.PI * 2;
+            enemy.changeDirectionTimer = Math.floor(Math.random() * 100) + 50;
+          }
+          // Save previous position.
+          let prevX = enemy.x;
+          let prevY = enemy.y;
+          // Move enemy in its current direction.
+          enemy.x += Math.cos(enemy.angle) * enemy.speed;
+          enemy.y += Math.sin(enemy.angle) * enemy.speed;
+
+          // Check canvas boundaries.
+          if (enemy.x < 0 || enemy.x + enemy.width > canvas.width) {
+            enemy.x = prevX;
+            enemy.angle = Math.PI - enemy.angle;
+          }
+          if (enemy.y < 0 || enemy.y + enemy.height > canvas.height) {
+            enemy.y = prevY;
+            enemy.angle = -enemy.angle;
+          }
+          // Check collision with obstacles.
+          for (let obs of obstacles) {
+            if (isColliding(enemy, obs)) {
+              enemy.x = prevX;
+              enemy.y = prevY;
+              enemy.angle = Math.random() * Math.PI * 2;
+              break;
+            }
+          }
+        });
+      }
+
+      // Draw the game world.
+      function draw() {
+        // Clear the canvas.
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Draw obstacles.
+        ctx.fillStyle = "grey";
+        obstacles.forEach((obs) => {
+          ctx.fillRect(obs.x, obs.y, obs.width, obs.height);
+        });
+
+        // Draw door.
+        ctx.fillStyle = door.color;
+        ctx.fillRect(door.x, door.y, door.width, door.height);
+        // Show a "LOCKED" or "OPEN" label on the door.
+        ctx.fillStyle = "white";
+        ctx.font = "12px sans-serif";
+        if (player.keysCollected < 5) {
+          ctx.fillText("LOCKED", door.x - 10, door.y + door.height / 2);
+        } else {
+          ctx.fillText("OPEN", door.x - 5, door.y + door.height / 2);
+        }
+
+        // Draw dropped keys.
+        keys.forEach((key) => {
+          ctx.fillStyle = key.color;
+          ctx.fillRect(key.x, key.y, key.width, key.height);
+        });
+
+        // Draw enemies.
+        enemies.forEach((enemy) => {
+          ctx.fillStyle = enemy.color;
+          ctx.fillRect(enemy.x, enemy.y, enemy.width, enemy.height);
+        });
+
+        // Draw the player.
+        ctx.fillStyle = player.color;
+        ctx.fillRect(player.x, player.y, player.width, player.height);
+
+        // Draw keys collected count.
+        ctx.fillStyle = "white";
+        ctx.font = "16px sans-serif";
+        ctx.fillText("Keys: " + player.keysCollected, 10, 20);
+
+        // If game is over, display the win message.
+        if (gameOver) {
+          ctx.fillStyle = "white";
+          ctx.font = "32px sans-serif";
+          ctx.fillText(
+            win ? "You Win!" : "Game Over",
+            canvas.width / 2 - 80,
+            canvas.height / 2
+          );
+        }
+      }
+
+      // Main game loop.
+      function gameLoop() {
+        if (!gameOver) {
+          updatePlayer();
+          updateEnemies();
+          draw();
+          requestAnimationFrame(gameLoop);
+        } else {
+          draw();
+        }
+      }
+
+      gameLoop();
+    </script>
+  </body>
+</html>
+

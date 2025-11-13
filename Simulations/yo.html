@@ -1,0 +1,846 @@
+<!DOCTYPE html>
+<html lang="en" class="dark"> <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Research Computing Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
+    <style>
+      @font-face {
+        font-family: 'LucideIcons';
+        src: url(https://cdn.jsdelivr.net/npm/lucide-static@latest/font/Lucide.ttf) format('truetype');
+      }
+      .lucide {
+        font-family: 'LucideIcons';
+        font-size: 1.25rem; /* Adjust size as needed */
+        line-height: 1;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        font-style: normal;
+        font-weight: normal;
+        speak: none;
+        display: inline-block;
+        text-decoration: inherit;
+        text-transform: none;
+        text-rendering: optimizeLegibility;
+        white-space: nowrap;
+        word-wrap: normal;
+        direction: ltr;
+      }
+      /* Style for the modal */
+      .modal {
+        display: none; /* Hidden by default */
+        position: fixed; /* Stay in place */
+        z-index: 100; /* Sit on top */
+        left: 0;
+        top: 0;
+        width: 100%; /* Full width */
+        height: 100%; /* Full height */
+        overflow: auto; /* Enable scroll if needed */
+        background-color: rgba(0,0,0,0.6); /* Black w/ opacity */
+        padding-top: 60px;
+      }
+      .modal-content {
+        background-color: #fefefe;
+        margin: 5% auto; /* 5% from the top and centered */
+        padding: 2rem;
+        border: 1px solid #888;
+        width: 80%; /* Could be more or less, depending on screen size */
+        max-width: 600px;
+        border-radius: 0.5rem;
+        position: relative;
+      }
+      .dark .modal-content {
+          background-color: #1f2937; /* Dark gray for dark mode */
+          color: #f3f4f6; /* Light gray text */
+          border-color: #4b5563;
+      }
+      .close-button {
+        color: #aaa;
+        position: absolute;
+        top: 10px;
+        right: 25px;
+        font-size: 28px;
+        font-weight: bold;
+        cursor: pointer;
+      }
+      .close-button:hover,
+      .close-button:focus {
+        color: #666;
+        text-decoration: none;
+        cursor: pointer;
+      }
+      .dark .close-button {
+          color: #9ca3af;
+      }
+      .dark .close-button:hover,
+      .dark .close-button:focus {
+          color: #d1d5db;
+      }
+      /* Basic table styling */
+      th, td {
+          padding: 0.75rem 1rem;
+          border-bottom: 1px solid #e5e7eb;
+          text-align: left;
+      }
+      .dark th, .dark td {
+          border-bottom-color: #374151;
+      }
+      th {
+          background-color: #f9fafb;
+          font-weight: 600;
+      }
+      .dark th {
+          background-color: #374151;
+      }
+      tr:hover {
+          background-color: #f3f4f6;
+      }
+      .dark tr:hover {
+          background-color: #4b5563;
+      }
+    </style>
+    <script>
+      tailwind.config = {
+        darkMode: 'class', // Enable class-based dark mode
+        theme: {
+          extend: {
+            fontFamily: {
+              sans: ['Inter', 'sans-serif'], // Use Inter font
+            },
+          }
+        }
+      }
+    </script>
+</head>
+<body class="font-sans bg-gray-100 dark:bg-gray-900 text-gray-900 dark:text-gray-100 flex min-h-screen transition-colors duration-300">
+
+    <aside class="w-64 bg-white dark:bg-gray-800 shadow-md flex flex-col p-4 transition-colors duration-300">
+        <div class="text-2xl font-bold mb-8 text-blue-600 dark:text-blue-400 flex items-center space-x-2">
+             <span class="lucide">database</span> <span>RC Dashboard</span>
+        </div>
+        <nav class="flex flex-col space-y-2">
+            <a href="#" data-view="overview" class="nav-link flex items-center space-x-3 px-4 py-2 rounded-lg text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700 font-medium active">
+                <span class="lucide">layout-dashboard</span> <span>Overview</span>
+            </a>
+            <a href="#" data-view="researchers" class="nav-link flex items-center space-x-3 px-4 py-2 rounded-lg text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700 font-medium">
+                <span class="lucide">users</span> <span>Researchers</span>
+            </a>
+            <a href="#" data-view="projects" class="nav-link flex items-center space-x-3 px-4 py-2 rounded-lg text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700 font-medium">
+                <span class="lucide">briefcase</span> <span>Projects</span>
+            </a>
+            <a href="#" data-view="labs" class="nav-link flex items-center space-x-3 px-4 py-2 rounded-lg text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700 font-medium">
+                <span class="lucide">flask-conical</span> <span>Labs</span>
+            </a>
+            <a href="#" data-view="resources" class="nav-link flex items-center space-x-3 px-4 py-2 rounded-lg text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700 font-medium">
+                <span class="lucide">server</span> <span>Resources</span>
+            </a>
+        </nav>
+        <div class="mt-auto">
+            <button id="theme-toggle" class="w-full flex items-center justify-center space-x-2 px-4 py-2 rounded-lg text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700 font-medium">
+                <span id="theme-icon" class="lucide">moon</span> <span id="theme-text">Dark Mode</span>
+            </button>
+        </div>
+    </aside>
+
+    <main class="flex-1 p-6 lg:p-8 overflow-y-auto">
+        <div id="view-overview" class="view-content">
+            <h1 class="text-3xl font-bold mb-6">Overview</h1>
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                <div class="bg-white dark:bg-gray-800 p-6 rounded-lg shadow hover:shadow-lg transition-shadow">
+                    <h2 class="text-xl font-semibold mb-2 flex items-center"><span class="lucide mr-2 text-blue-500">users</span>Active Researchers</h2>
+                    <p class="text-3xl font-bold" id="overview-researcher-count">0</p>
+                </div>
+                <div class="bg-white dark:bg-gray-800 p-6 rounded-lg shadow hover:shadow-lg transition-shadow">
+                    <h2 class="text-xl font-semibold mb-2 flex items-center"><span class="lucide mr-2 text-green-500">briefcase</span>Ongoing Projects</h2>
+                    <p class="text-3xl font-bold" id="overview-project-count">0</p>
+                </div>
+                 <div class="bg-white dark:bg-gray-800 p-6 rounded-lg shadow hover:shadow-lg transition-shadow">
+                    <h2 class="text-xl font-semibold mb-2 flex items-center"><span class="lucide mr-2 text-purple-500">flask-conical</span>Active Labs</h2>
+                    <p class="text-3xl font-bold" id="overview-lab-count">0</p>
+                </div>
+                 <div class="bg-white dark:bg-gray-800 p-6 rounded-lg shadow hover:shadow-lg transition-shadow">
+                    <h2 class="text-xl font-semibold mb-2 flex items-center"><span class="lucide mr-2 text-yellow-500">server</span>Computing Resources</h2>
+                    <p class="text-3xl font-bold" id="overview-resource-count">0</p>
+                </div>
+
+                <div class="bg-white dark:bg-gray-800 p-6 rounded-lg shadow md:col-span-2 lg:col-span-1 hover:shadow-lg transition-shadow">
+                    <h2 class="text-xl font-semibold mb-4">Project Status</h2>
+                    <canvas id="projectStatusChart" height="200"></canvas>
+                </div>
+                <div class="bg-white dark:bg-gray-800 p-6 rounded-lg shadow md:col-span-2 lg:col-span-2 hover:shadow-lg transition-shadow">
+                    <h2 class="text-xl font-semibold mb-4">Resource Allocation (Example)</h2>
+                    <canvas id="resourceAllocationChart" height="200"></canvas>
+                </div>
+            </div>
+             <div class="mt-8 bg-white dark:bg-gray-800 p-6 rounded-lg shadow hover:shadow-lg transition-shadow">
+                <h2 class="text-xl font-semibold mb-4">Recent Activity (Placeholder)</h2>
+                <ul class="space-y-2 text-sm text-gray-600 dark:text-gray-400">
+                    <li>Dr. Anya Sharma added to Project 'Quantum Dynamics'.</li>
+                    <li>Resource 'ClusterB' maintenance scheduled for 2025-04-15.</li>
+                    <li>Project 'AI Drug Discovery' status changed to 'Completed'.</li>
+                    <li>New Lab 'Computational Biology Unit' created.</li>
+                </ul>
+            </div>
+        </div>
+
+        <div id="view-researchers" class="view-content hidden">
+            <div class="flex justify-between items-center mb-6">
+                <h1 class="text-3xl font-bold">Researchers</h1>
+                <button id="add-researcher-btn" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-lg flex items-center space-x-2 transition-colors">
+                    <span class="lucide">plus</span>
+                    <span>Add Researcher</span>
+                </button>
+            </div>
+            <div class="bg-white dark:bg-gray-800 p-4 rounded-lg shadow overflow-x-auto">
+                <table class="w-full">
+                    <thead>
+                        <tr>
+                            <th>Name</th>
+                            <th>Email</th>
+                            <th>Role</th>
+                            <th>Department</th>
+                            <th>Status</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="researchers-table-body">
+                        </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div id="view-projects" class="view-content hidden">
+             <div class="flex justify-between items-center mb-6">
+                <h1 class="text-3xl font-bold">Projects</h1>
+                <button id="add-project-btn" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded-lg flex items-center space-x-2 transition-colors">
+                    <span class="lucide">plus</span>
+                    <span>Add Project</span>
+                </button>
+            </div>
+            <div class="bg-white dark:bg-gray-800 p-4 rounded-lg shadow overflow-x-auto">
+                <table class="w-full">
+                    <thead>
+                        <tr>
+                            <th>Title</th>
+                            <th>PI</th>
+                            <th>Status</th>
+                            <th>Start Date</th>
+                            <th>End Date</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="projects-table-body">
+                        </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div id="view-labs" class="view-content hidden">
+             <div class="flex justify-between items-center mb-6">
+                <h1 class="text-3xl font-bold">Labs</h1>
+                 <button id="add-lab-btn" class="bg-purple-600 hover:bg-purple-700 text-white font-bold py-2 px-4 rounded-lg flex items-center space-x-2 transition-colors">
+                    <span class="lucide">plus</span>
+                    <span>Add Lab</span>
+                </button>
+            </div>
+             <div class="bg-white dark:bg-gray-800 p-4 rounded-lg shadow overflow-x-auto">
+                <table class="w-full">
+                    <thead>
+                        <tr>
+                            <th>Lab Name</th>
+                            <th>PI</th>
+                            <th>Department</th>
+                            <th>Members</th>
+                            <th>Projects</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="labs-table-body">
+                        </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div id="view-resources" class="view-content hidden">
+             <div class="flex justify-between items-center mb-6">
+                <h1 class="text-3xl font-bold">Computing Resources</h1>
+                <button id="add-resource-btn" class="bg-yellow-600 hover:bg-yellow-700 text-white font-bold py-2 px-4 rounded-lg flex items-center space-x-2 transition-colors">
+                    <span class="lucide">plus</span>
+                    <span>Add Resource</span>
+                </button>
+            </div>
+            <div class="bg-white dark:bg-gray-800 p-4 rounded-lg shadow overflow-x-auto">
+                 <table class="w-full">
+                    <thead>
+                        <tr>
+                            <th>Name</th>
+                            <th>Type</th>
+                            <th>Capacity</th>
+                            <th>Status</th>
+                            <th>Assigned Projects</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="resources-table-body">
+                        </tbody>
+                </table>
+            </div>
+        </div>
+    </main>
+
+    <div id="add-entity-modal" class="modal">
+      <div class="modal-content">
+        <span class="close-button" onclick="closeModal()">&times;</span>
+        <h2 id="modal-title" class="text-2xl font-bold mb-6">Add New Entity</h2>
+        <form id="add-entity-form">
+            <div class="mt-6 flex justify-end space-x-3">
+                 <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg bg-gray-300 dark:bg-gray-600 hover:bg-gray-400 dark:hover:bg-gray-500 text-gray-800 dark:text-gray-200 transition-colors">Cancel</button>
+                 <button type="submit" id="modal-submit-btn" class="px-4 py-2 rounded-lg text-white font-semibold transition-colors">Add Entity</button>
+            </div>
+        </form>
+      </div>
+    </div>
+
+    <script>
+        // --- Data Store (Mock Data) ---
+        let data = {
+            researchers: [
+                { id: 'r1', fullName: 'Dr. Evelyn Reed', email: 'e.reed@uni.edu', department: 'Physics', role: 'PI', status: 'Active', skills: ['Quantum Computing', 'Simulations'], projects: ['p1'], labs: ['l1'] },
+                { id: 'r2', fullName: 'Kenji Tanaka', email: 'k.tanaka@uni.edu', department: 'CompSci', role: 'Postdoc', status: 'Active', skills: ['Machine Learning', 'Data Analysis'], projects: ['p2', 'p3'], labs: ['l2'] },
+                { id: 'r3', fullName: 'Maria Garcia', email: 'm.garcia@uni.edu', department: 'Biology', role: 'Student', status: 'Active', skills: ['Genomics', 'Bioinformatics'], projects: ['p3'], labs: ['l1'] },
+                { id: 'r4', fullName: 'Dr. Ben Carter', email: 'b.carter@uni.edu', department: 'CompSci', role: 'PI', status: 'Active', skills: ['HPC', 'Parallel Computing'], projects: ['p2'], labs: ['l2'] },
+                 { id: 'r5', fullName: 'Aisha Khan', email: 'a.khan@uni.edu', department: 'Chemistry', role: 'Staff', status: 'On Leave', skills: ['Spectroscopy'], projects: [], labs: ['l1'] },
+            ],
+            projects: [
+                { id: 'p1', title: 'Quantum Dynamics Simulation', abstract: 'Simulating quantum phenomena...', startDate: '2023-01-15', endDate: '2025-12-31', status: 'Active', pi: 'r1', team: ['r1', 'r3'], labs: ['l1'], resources: [{ id: 'res1', allocation: '5000 CPU Hours' }], funding: 'NSF Grant #123' },
+                { id: 'p2', title: 'AI for Climate Modeling', abstract: 'Using ML to predict climate change.', startDate: '2022-06-01', endDate: '2024-05-31', status: 'Completed', pi: 'r4', team: ['r2', 'r4'], labs: ['l2'], resources: [{ id: 'res2', allocation: '10 TB Storage' }, { id: 'res3', allocation: '100 GPU Hours' }], funding: 'DOE Grant #456' },
+                { id: 'p3', title: 'Genomic Data Analysis Pipeline', abstract: 'Developing a pipeline for large-scale genomic data.', startDate: '2024-03-01', endDate: '2026-02-28', status: 'Proposed', pi: 'r2', team: ['r2', 'r3'], labs: ['l1', 'l2'], resources: [], funding: 'Internal Funding' },
+                 { id: 'p4', title: 'Materials Science Discovery', abstract: 'Exploring new materials using computation.', startDate: '2023-09-01', endDate: null, status: 'On Hold', pi: 'r1', team: ['r1'], labs: ['l1'], resources: [{ id: 'res1', allocation: '1000 CPU Hours' }], funding: 'Industry Grant' },
+            ],
+            labs: [
+                { id: 'l1', name: 'Theoretical & Computational Physics Lab', pi: 'r1', department: 'Physics', description: 'Focuses on theoretical modeling and simulation.', members: ['r1', 'r3', 'r5'], projects: ['p1', 'p3', 'p4'] },
+                { id: 'l2', name: 'Data Science & AI Research Group', pi: 'r4', department: 'CompSci', description: 'Applies AI/ML to scientific problems.', members: ['r2', 'r4'], projects: ['p2', 'p3'] },
+            ],
+            resources: [
+                { id: 'res1', name: 'ClusterA', type: 'HPC Cluster', specs: '2048 cores, 8TB RAM', capacity: '10M CPU Hours/year', available: '6.5M CPU Hours', status: 'Online', projects: ['p1', 'p4'], access: 'SSH: cluster-a.uni.edu', queues: ['batch', 'interactive'] },
+                { id: 'res2', name: 'CloudProviderX', type: 'Cloud VM Pool', specs: 'Various VM sizes', capacity: '50 TB Storage', available: '15 TB', status: 'Online', projects: ['p2'], access: 'API Endpoint', tiers: ['standard', 'high-mem'] },
+                { id: 'res3', name: 'GPU Node Alpha', type: 'GPU Node', specs: '4x NVIDIA A100', capacity: '4 GPU Units', available: '1 Unit', status: 'Maintenance', projects: ['p2'], access: 'SSH: gpu-a.uni.edu', queues: ['gpu'] },
+                 { id: 'res4', name: 'Research Storage Omega', type: 'Storage System', specs: '1 PB NVMe Flash', capacity: '1 PB', available: '300 TB', status: 'Online', projects: [], access: 'NFS Mount', tiers: ['fast', 'archive'] },
+            ]
+        };
+
+        // --- Utility Functions ---
+        const getResearcherName = (id) => data.researchers.find(r => r.id === id)?.fullName || 'N/A';
+        const getProjectTitle = (id) => data.projects.find(p => p.id === id)?.title || 'N/A';
+        const getLabName = (id) => data.labs.find(l => l.id === id)?.name || 'N/A';
+        const getResourceName = (id) => data.resources.find(res => res.id === id)?.name || 'N/A';
+
+        // --- Rendering Functions ---
+        function renderResearchers() {
+            const tbody = document.getElementById('researchers-table-body');
+            tbody.innerHTML = ''; // Clear existing rows
+            data.researchers.forEach(r => {
+                const row = document.createElement('tr');
+                row.innerHTML = `
+                    <td>${r.fullName}</td>
+                    <td>${r.email}</td>
+                    <td>${r.role}</td>
+                    <td>${r.department}</td>
+                    <td><span class="px-2 py-1 text-xs font-semibold rounded-full ${r.status === 'Active' ? 'bg-green-100 text-green-800 dark:bg-green-700 dark:text-green-100' : 'bg-yellow-100 text-yellow-800 dark:bg-yellow-700 dark:text-yellow-100'}">${r.status}</span></td>
+                    <td>
+                        <button class="text-blue-500 hover:text-blue-700 dark:hover:text-blue-300 mr-2" title="Edit"><span class="lucide">edit</span></button>
+                        <button class="text-red-500 hover:text-red-700 dark:hover:text-red-300" title="Archive"><span class="lucide">archive</span></button>
+                    </td>
+                `;
+                tbody.appendChild(row);
+            });
+            // Update overview count
+            document.getElementById('overview-researcher-count').textContent = data.researchers.filter(r => r.status === 'Active').length;
+        }
+
+        function renderProjects() {
+            const tbody = document.getElementById('projects-table-body');
+            tbody.innerHTML = '';
+            data.projects.forEach(p => {
+                const statusColors = {
+                    'Active': 'bg-blue-100 text-blue-800 dark:bg-blue-700 dark:text-blue-100',
+                    'Completed': 'bg-green-100 text-green-800 dark:bg-green-700 dark:text-green-100',
+                    'Proposed': 'bg-yellow-100 text-yellow-800 dark:bg-yellow-700 dark:text-yellow-100',
+                    'On Hold': 'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-100',
+                    'Cancelled': 'bg-red-100 text-red-800 dark:bg-red-700 dark:text-red-100',
+                };
+                const row = document.createElement('tr');
+                row.innerHTML = `
+                    <td>${p.title}</td>
+                    <td>${getResearcherName(p.pi)}</td>
+                    <td><span class="px-2 py-1 text-xs font-semibold rounded-full ${statusColors[p.status] || 'bg-gray-200'}">${p.status}</span></td>
+                    <td>${p.startDate || 'N/A'}</td>
+                    <td>${p.endDate || 'Ongoing'}</td>
+                     <td>
+                        <button class="text-blue-500 hover:text-blue-700 dark:hover:text-blue-300 mr-2" title="Edit"><span class="lucide">edit</span></button>
+                        <button class="text-red-500 hover:text-red-700 dark:hover:text-red-300" title="Archive"><span class="lucide">archive</span></button>
+                    </td>
+                `;
+                tbody.appendChild(row);
+            });
+            // Update overview count
+            document.getElementById('overview-project-count').textContent = data.projects.filter(p => p.status === 'Active').length;
+        }
+
+        function renderLabs() {
+            const tbody = document.getElementById('labs-table-body');
+            tbody.innerHTML = '';
+            data.labs.forEach(l => {
+                const row = document.createElement('tr');
+                row.innerHTML = `
+                    <td>${l.name}</td>
+                    <td>${getResearcherName(l.pi)}</td>
+                    <td>${l.department}</td>
+                    <td>${l.members.length}</td>
+                    <td>${l.projects.length}</td>
+                     <td>
+                        <button class="text-blue-500 hover:text-blue-700 dark:hover:text-blue-300 mr-2" title="Edit"><span class="lucide">edit</span></button>
+                        <button class="text-red-500 hover:text-red-700 dark:hover:text-red-300" title="Archive"><span class="lucide">archive</span></button>
+                    </td>
+                `;
+                tbody.appendChild(row);
+            });
+             // Update overview count
+            document.getElementById('overview-lab-count').textContent = data.labs.length; // Assuming all listed labs are 'active' for simplicity
+        }
+
+        function renderResources() {
+            const tbody = document.getElementById('resources-table-body');
+            tbody.innerHTML = '';
+            data.resources.forEach(res => {
+                 const statusColors = {
+                    'Online': 'bg-green-100 text-green-800 dark:bg-green-700 dark:text-green-100',
+                    'Offline': 'bg-red-100 text-red-800 dark:bg-red-700 dark:text-red-100',
+                    'Maintenance': 'bg-yellow-100 text-yellow-800 dark:bg-yellow-700 dark:text-yellow-100',
+                    'Deprecated': 'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-100',
+                };
+                const row = document.createElement('tr');
+                row.innerHTML = `
+                    <td>${res.name}</td>
+                    <td>${res.type}</td>
+                    <td>${res.capacity}</td>
+                    <td><span class="px-2 py-1 text-xs font-semibold rounded-full ${statusColors[res.status] || 'bg-gray-200'}">${res.status}</span></td>
+                    <td>${res.projects.length}</td>
+                     <td>
+                        <button class="text-blue-500 hover:text-blue-700 dark:hover:text-blue-300 mr-2" title="Edit"><span class="lucide">edit</span></button>
+                        <button class="text-red-500 hover:text-red-700 dark:hover:text-red-300" title="Retire"><span class="lucide">trash-2</span></button>
+                    </td>
+                `;
+                tbody.appendChild(row);
+            });
+             // Update overview count
+            document.getElementById('overview-resource-count').textContent = data.resources.length;
+        }
+
+        // --- Chart Rendering ---
+        let projectStatusChartInstance = null;
+        let resourceAllocationChartInstance = null;
+
+        function renderCharts() {
+            const projectStatusCtx = document.getElementById('projectStatusChart').getContext('2d');
+            const resourceAllocationCtx = document.getElementById('resourceAllocationChart').getContext('2d');
+
+            // Destroy existing charts if they exist
+            if (projectStatusChartInstance) projectStatusChartInstance.destroy();
+            if (resourceAllocationChartInstance) resourceAllocationChartInstance.destroy();
+
+            // Project Status Data
+            const projectStatusCounts = data.projects.reduce((acc, p) => {
+                acc[p.status] = (acc[p.status] || 0) + 1;
+                return acc;
+            }, {});
+
+            // Resource Allocation Data (Example - simplified)
+            const resourceAllocationData = {
+                labels: data.projects.filter(p => p.status === 'Active').map(p => p.title.substring(0, 15) + '...'), // Show active projects
+                datasets: [{
+                    label: 'CPU Hours Allocated (Example)',
+                    data: data.projects.filter(p => p.status === 'Active').map(p => p.resources.find(r => r.id === 'res1')?.allocation?.split(' ')[0] || 0), // Example: CPU hours from ClusterA
+                    backgroundColor: [
+                        'rgba(54, 162, 235, 0.6)', // Blue
+                        'rgba(255, 206, 86, 0.6)', // Yellow
+                        'rgba(75, 192, 192, 0.6)', // Green
+                        'rgba(153, 102, 255, 0.6)', // Purple
+                        'rgba(255, 159, 64, 0.6)'  // Orange
+                    ],
+                    borderColor: [
+                        'rgba(54, 162, 235, 1)',
+                        'rgba(255, 206, 86, 1)',
+                        'rgba(75, 192, 192, 1)',
+                        'rgba(153, 102, 255, 1)',
+                        'rgba(255, 159, 64, 1)'
+                    ],
+                    borderWidth: 1
+                }]
+            };
+
+
+            const chartOptions = (title) => ({
+                 responsive: true,
+                 maintainAspectRatio: false, // Allow chart to resize height
+                 plugins: {
+                    legend: {
+                        position: 'top',
+                         labels: {
+                            color: document.documentElement.classList.contains('dark') ? '#e5e7eb' : '#374151' // Adjust label color for theme
+                        }
+                    },
+                    title: {
+                        display: false, // Title is already above canvas
+                        text: title,
+                         color: document.documentElement.classList.contains('dark') ? '#e5e7eb' : '#374151'
+                    }
+                },
+                 scales: { // Only relevant for bar/line charts, but good practice
+                    y: {
+                        beginAtZero: true,
+                        ticks: { color: document.documentElement.classList.contains('dark') ? '#9ca3af' : '#6b7280' },
+                        grid: { color: document.documentElement.classList.contains('dark') ? '#374151' : '#e5e7eb' }
+                    },
+                    x: {
+                        ticks: { color: document.documentElement.classList.contains('dark') ? '#9ca3af' : '#6b7280' },
+                        grid: { color: document.documentElement.classList.contains('dark') ? '#374151' : '#e5e7eb' }
+                    }
+                }
+            });
+
+            // Create Project Status Chart (Doughnut)
+            projectStatusChartInstance = new Chart(projectStatusCtx, {
+                type: 'doughnut',
+                data: {
+                    labels: Object.keys(projectStatusCounts),
+                    datasets: [{
+                        label: 'Project Status',
+                        data: Object.values(projectStatusCounts),
+                        backgroundColor: [ // Assign colors based on status if possible
+                           'rgba(54, 162, 235, 0.6)', // Active (Blue)
+                           'rgba(75, 192, 192, 0.6)', // Completed (Green)
+                           'rgba(255, 206, 86, 0.6)', // Proposed (Yellow)
+                           'rgba(153, 102, 255, 0.6)', // On Hold (Purple) - Adjust as needed
+                           'rgba(255, 99, 132, 0.6)' // Cancelled (Red) - Adjust as needed
+                        ],
+                         borderColor: [
+                           'rgba(54, 162, 235, 1)',
+                           'rgba(75, 192, 192, 1)',
+                           'rgba(255, 206, 86, 1)',
+                           'rgba(153, 102, 255, 1)',
+                           'rgba(255, 99, 132, 1)'
+                        ],
+                        borderWidth: 1
+                    }]
+                },
+                options: chartOptions('Project Status Distribution')
+            });
+
+            // Create Resource Allocation Chart (Bar)
+            resourceAllocationChartInstance = new Chart(resourceAllocationCtx, {
+                type: 'bar',
+                data: resourceAllocationData,
+                options: chartOptions('Resource Allocation by Active Project')
+            });
+        }
+
+        // --- Navigation ---
+        const navLinks = document.querySelectorAll('.nav-link');
+        const views = document.querySelectorAll('.view-content');
+
+        navLinks.forEach(link => {
+            link.addEventListener('click', (e) => {
+                e.preventDefault();
+                const targetView = link.getAttribute('data-view');
+
+                // Hide all views
+                views.forEach(view => view.classList.add('hidden'));
+
+                // Show target view
+                document.getElementById(`view-${targetView}`).classList.remove('hidden');
+
+                // Update active link style
+                navLinks.forEach(nav => nav.classList.remove('active', 'bg-gray-200', 'dark:bg-gray-700'));
+                link.classList.add('active', 'bg-gray-200', 'dark:bg-gray-700');
+
+                 // Re-render charts if switching to overview
+                if (targetView === 'overview') {
+                    renderCharts();
+                }
+            });
+        });
+
+         // --- Theme Toggle ---
+        const themeToggle = document.getElementById('theme-toggle');
+        const themeIcon = document.getElementById('theme-icon');
+        const themeText = document.getElementById('theme-text');
+        const htmlElement = document.documentElement;
+
+        // Function to apply theme
+        const applyTheme = (theme) => {
+            if (theme === 'dark') {
+                htmlElement.classList.add('dark');
+                themeIcon.textContent = 'sun'; // Sun icon for dark mode
+                themeText.textContent = 'Light Mode';
+                localStorage.setItem('theme', 'dark');
+            } else {
+                htmlElement.classList.remove('dark');
+                themeIcon.textContent = 'moon'; // Moon icon for light mode
+                themeText.textContent = 'Dark Mode';
+                localStorage.setItem('theme', 'light');
+            }
+             // Re-render charts with updated colors
+             if (document.getElementById('view-overview').offsetParent !== null) { // Check if overview is visible
+                renderCharts();
+            }
+        };
+
+        // Check local storage for saved theme preference
+        const savedTheme = localStorage.getItem('theme') || 'dark'; // Default to dark
+        applyTheme(savedTheme);
+
+        // Toggle theme on button click
+        themeToggle.addEventListener('click', () => {
+            const currentTheme = htmlElement.classList.contains('dark') ? 'dark' : 'light';
+            const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
+            applyTheme(newTheme);
+        });
+
+
+        // --- Modal Handling ---
+        const modal = document.getElementById('add-entity-modal');
+        const modalTitle = document.getElementById('modal-title');
+        const modalForm = document.getElementById('add-entity-form');
+        const modalSubmitBtn = document.getElementById('modal-submit-btn');
+
+        function openModal(entityType) {
+            modalTitle.textContent = `Add New ${entityType}`;
+            modalForm.innerHTML = ''; // Clear previous form fields
+            let formFields = '';
+            let submitColorClass = '';
+
+            // Dynamically create form fields based on entity type
+            switch(entityType) {
+                case 'Researcher':
+                    submitColorClass = 'bg-blue-600 hover:bg-blue-700';
+                    formFields = `
+                        <div class="mb-4">
+                            <label for="fullName" class="block text-sm font-medium mb-1">Full Name</label>
+                            <input type="text" id="fullName" name="fullName" required class="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        </div>
+                        <div class="mb-4">
+                            <label for="email" class="block text-sm font-medium mb-1">Email</label>
+                            <input type="email" id="email" name="email" required class="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        </div>
+                        <div class="mb-4">
+                            <label for="role" class="block text-sm font-medium mb-1">Role</label>
+                            <select id="role" name="role" required class="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                <option value="PI">PI</option>
+                                <option value="Postdoc">Postdoc</option>
+                                <option value="Student">Student</option>
+                                <option value="Staff">Staff</option>
+                            </select>
+                        </div>
+                         <div class="mb-4">
+                            <label for="department" class="block text-sm font-medium mb-1">Department</label>
+                            <input type="text" id="department" name="department" required class="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        </div>
+                         <div class="mb-4">
+                            <label for="status" class="block text-sm font-medium mb-1">Status</label>
+                            <select id="status" name="status" required class="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                <option value="Active">Active</option>
+                                <option value="On Leave">On Leave</option>
+                                <option value="Inactive">Inactive</option>
+                            </select>
+                        </div>
+                        `;
+                    break;
+                 case 'Project':
+                    submitColorClass = 'bg-green-600 hover:bg-green-700';
+                    formFields = `
+                        <div class="mb-4">
+                            <label for="title" class="block text-sm font-medium mb-1">Project Title</label>
+                            <input type="text" id="title" name="title" required class="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-green-500">
+                        </div>
+                         <div class="mb-4">
+                            <label for="pi" class="block text-sm font-medium mb-1">Principal Investigator (PI)</label>
+                             <select id="pi" name="pi" required class="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-green-500">
+                                ${data.researchers.filter(r => r.role === 'PI').map(pi => `<option value="${pi.id}">${pi.fullName}</option>`).join('')}
+                            </select>
+                        </div>
+                         <div class="mb-4">
+                            <label for="status" class="block text-sm font-medium mb-1">Status</label>
+                            <select id="status" name="status" required class="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-green-500">
+                                <option value="Proposed">Proposed</option>
+                                <option value="Active">Active</option>
+                                <option value="On Hold">On Hold</option>
+                                <option value="Completed">Completed</option>
+                                <option value="Cancelled">Cancelled</option>
+                            </select>
+                        </div>
+                         <div class="grid grid-cols-2 gap-4 mb-4">
+                            <div>
+                                <label for="startDate" class="block text-sm font-medium mb-1">Start Date</label>
+                                <input type="date" id="startDate" name="startDate" class="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-green-500">
+                            </div>
+                             <div>
+                                <label for="endDate" class="block text-sm font-medium mb-1">End Date (Optional)</label>
+                                <input type="date" id="endDate" name="endDate" class="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-green-500">
+                            </div>
+                        </div>
+                        `;
+                    break;
+                case 'Lab':
+                     submitColorClass = 'bg-purple-600 hover:bg-purple-700';
+                     formFields = `
+                        <div class="mb-4">
+                            <label for="labName" class="block text-sm font-medium mb-1">Lab Name</label>
+                            <input type="text" id="labName" name="labName" required class="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-purple-500">
+                        </div>
+                         <div class="mb-4">
+                            <label for="pi" class="block text-sm font-medium mb-1">Principal Investigator (PI)</label>
+                             <select id="pi" name="pi" required class="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-purple-500">
+                                ${data.researchers.filter(r => r.role === 'PI').map(pi => `<option value="${pi.id}">${pi.fullName}</option>`).join('')}
+                            </select>
+                        </div>
+                         <div class="mb-4">
+                            <label for="department" class="block text-sm font-medium mb-1">Department</label>
+                            <input type="text" id="department" name="department" required class="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-purple-500">
+                        </div>
+                         <div class="mb-4">
+                            <label for="description" class="block text-sm font-medium mb-1">Description</label>
+                            <textarea id="description" name="description" rows="3" class="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-purple-500"></textarea>
+                        </div>
+                     `;
+                     break;
+                 case 'Resource':
+                     submitColorClass = 'bg-yellow-600 hover:bg-yellow-700';
+                     formFields = `
+                         <div class="mb-4">
+                            <label for="resourceName" class="block text-sm font-medium mb-1">Resource Name</label>
+                            <input type="text" id="resourceName" name="resourceName" required class="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-yellow-500">
+                        </div>
+                         <div class="mb-4">
+                            <label for="resourceType" class="block text-sm font-medium mb-1">Type</label>
+                            <select id="resourceType" name="resourceType" required class="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-yellow-500">
+                                <option value="HPC Cluster">HPC Cluster</option>
+                                <option value="Cloud VM Pool">Cloud VM Pool</option>
+                                <option value="Storage System">Storage System</option>
+                                <option value="GPU Node">GPU Node</option>
+                                <option value="Other">Other</option>
+                            </select>
+                        </div>
+                         <div class="mb-4">
+                            <label for="capacity" class="block text-sm font-medium mb-1">Capacity/Specs</label>
+                            <input type="text" id="capacity" name="capacity" placeholder="e.g., 10M CPU Hours, 1 PB Storage" class="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-yellow-500">
+                        </div>
+                          <div class="mb-4">
+                            <label for="status" class="block text-sm font-medium mb-1">Status</label>
+                            <select id="status" name="status" required class="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-yellow-500">
+                                <option value="Online">Online</option>
+                                <option value="Offline">Offline</option>
+                                <option value="Maintenance">Maintenance</option>
+                                <option value="Deprecated">Deprecated</option>
+                            </select>
+                        </div>
+                     `;
+                     break;
+            }
+
+            // Add common elements (form fields + buttons)
+            modalForm.innerHTML = formFields + `
+                <div class="mt-6 flex justify-end space-x-3">
+                     <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg bg-gray-300 dark:bg-gray-600 hover:bg-gray-400 dark:hover:bg-gray-500 text-gray-800 dark:text-gray-200 transition-colors">Cancel</button>
+                     <button type="submit" id="modal-submit-btn" class="px-4 py-2 rounded-lg text-white font-semibold transition-colors ${submitColorClass}">Add ${entityType}</button>
+                </div>`;
+
+            modalForm.onsubmit = (e) => handleFormSubmit(e, entityType);
+            modal.style.display = "block";
+        }
+
+        function closeModal() {
+            modal.style.display = "none";
+            modalForm.reset(); // Reset form fields
+            modalForm.onsubmit = null; // Remove specific submit handler
+        }
+
+        // Close modal if user clicks outside of it
+        window.onclick = function(event) {
+          if (event.target == modal) {
+            closeModal();
+          }
+        }
+
+        // Add event listeners to "Add" buttons
+        document.getElementById('add-researcher-btn').addEventListener('click', () => openModal('Researcher'));
+        document.getElementById('add-project-btn').addEventListener('click', () => openModal('Project'));
+        document.getElementById('add-lab-btn').addEventListener('click', () => openModal('Lab'));
+        document.getElementById('add-resource-btn').addEventListener('click', () => openModal('Resource'));
+
+        // --- Form Submission Logic (Basic Example) ---
+        function handleFormSubmit(event, entityType) {
+            event.preventDefault();
+            const formData = new FormData(event.target);
+            const newEntity = Object.fromEntries(formData.entries());
+
+            // Basic ID generation (replace with robust method in real app)
+            newEntity.id = entityType.toLowerCase().charAt(0) + Date.now();
+
+            console.log(`Adding new ${entityType}:`, newEntity);
+
+            // Add to the correct data array (add more fields as needed)
+             switch(entityType) {
+                case 'Researcher':
+                    newEntity.projects = [];
+                    newEntity.labs = [];
+                    newEntity.skills = []; // Add default empty arrays
+                    data.researchers.push(newEntity);
+                    renderResearchers(); // Re-render the table
+                    break;
+                case 'Project':
+                    newEntity.team = [newEntity.pi]; // Add PI to team
+                    newEntity.labs = [];
+                    newEntity.resources = [];
+                    data.projects.push(newEntity);
+                    renderProjects();
+                    renderCharts(); // Update charts if overview is visible
+                    break;
+                case 'Lab':
+                    newEntity.members = [newEntity.pi]; // Add PI as member
+                    newEntity.projects = [];
+                    data.labs.push(newEntity);
+                    renderLabs();
+                    break;
+                case 'Resource':
+                     newEntity.projects = [];
+                     newEntity.specs = newEntity.capacity; // Use capacity as specs for simplicity
+                     data.resources.push(newEntity);
+                     renderResources();
+                     break;
+            }
+
+            closeModal(); // Close modal after submission
+        }
+
+
+        // --- Initial Render ---
+        function initializeDashboard() {
+            renderResearchers();
+            renderProjects();
+            renderLabs();
+            renderResources();
+            renderCharts(); // Initial chart render for overview
+            // Ensure overview is the default view shown
+            document.querySelector('[data-view="overview"]').click();
+        }
+
+        // Initialize the dashboard when the DOM is fully loaded
+        document.addEventListener('DOMContentLoaded', initializeDashboard);
+
+    </script>
+
+</body>
+</html>
+

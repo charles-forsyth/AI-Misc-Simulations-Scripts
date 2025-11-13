@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dreamy Low-Poly Floating Island</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden; /* Prevent scrollbars */
+            background-color: #000; /* Fallback background */
+            font-family: 'Inter', sans-serif; /* Using Inter font */
+        }
+        canvas {
+            display: block; /* Remove extra space below canvas */
+            width: 100%;   /* Make canvas fill width */
+            height: 100%;  /* Make canvas fill height */
+        }
+        /* Simple message box for alerts */
+        .message-box {
+            position: fixed;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background-color: rgba(0,0,0,0.7);
+            color: white;
+            padding: 15px 25px;
+            border-radius: 8px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+            z-index: 1000;
+            opacity: 0;
+            transition: opacity 0.5s ease-in-out;
+            font-size: 16px;
+            text-align: center;
+        }
+        .message-box.visible {
+            opacity: 1;
+        }
+    </style>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div id="messageBox" class="message-box"></div>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        // --- Custom Message Box Function ---
+        function showMessage(message, duration = 3000) {
+            const messageBox = document.getElementById('messageBox');
+            if (!messageBox) return;
+            messageBox.textContent = message;
+            messageBox.classList.add('visible');
+            setTimeout(() => {
+                messageBox.classList.remove('visible');
+            }, duration);
+        }
+
+        // --- Global Variables ---
+        let scene, camera, renderer;
+        let island, clouds = [], smallRocks = [], animals = [], birds = [];
+        let directionalLight, ambientLight, hemisphereLight;
+        const clock = new THREE.Clock(); // For animation timing
+
+        // Orbital Camera Parameters
+        const initialCameraLookAtPosition = new THREE.Vector3(0, 4, 0); // Y=4 is approx top of island grass
+        const initialCameraOffset = new THREE.Vector3(20, 15, 35); // Adjusted for a slightly wider initial view
+
+        let cameraRadius;
+        let currentCameraPhi, currentCameraTheta; // Actual angles used for camera
+        let targetCameraPhi, targetCameraTheta;   // Target angles based on mouse
+        let initialPhi, initialTheta;             // Resting angles when mouse is centered
+
+        const MAX_ORBIT_DEVIATION_THETA = Math.PI / 3; // Max horizontal rotation offset by mouse
+        const MAX_ORBIT_DEVIATION_PHI = Math.PI / 6;   // Max vertical rotation offset by mouse
+        const LERP_FACTOR_CAMERA = 0.05; // Smoothing factor for camera movement
+
+        let mouseX = 0, mouseY = 0; // Normalized mouse coordinates
+        let windowHalfX = window.innerWidth / 2;
+        let windowHalfY = window.innerHeight / 2;
+
+
+        // --- Initialization Function ---
+        function init() {
+            try {
+                // Scene setup
+                scene = new THREE.Scene();
+                scene.fog = new THREE.FogExp2(0x87ceeb, 0.006); // Slightly adjusted fog
+
+                // Camera setup
+                camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+
+                // Calculate initial orbital parameters
+                cameraRadius = initialCameraOffset.length();
+                initialPhi = Math.acos(initialCameraOffset.y / cameraRadius);
+                initialTheta = Math.atan2(initialCameraOffset.z, initialCameraOffset.x);
+
+                currentCameraPhi = initialPhi;
+                currentCameraTheta = initialTheta;
+                targetCameraPhi = initialPhi;
+                targetCameraTheta = initialTheta;
+
+                updateCameraPositionAndFocus();
+
+
+                // Renderer setup
+                renderer = new THREE.WebGLRenderer({ antialias: true });
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                renderer.setPixelRatio(window.devicePixelRatio);
+                renderer.shadowMap.enabled = true;
+                renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+                document.body.appendChild(renderer.domElement);
+
+                // Lighting
+                ambientLight = new THREE.AmbientLight(0xffffff, 0.25); // Slightly brighter ambient
+                scene.add(ambientLight);
+
+                hemisphereLight = new THREE.HemisphereLight(0xffffbb, 0x080820, 0.7); // Slightly brighter hemisphere
+                scene.add(hemisphereLight);
+
+                directionalLight = new THREE.DirectionalLight(0xffffff, 0.9); // Slightly brighter directional
+                directionalLight.position.set(30, 50, 30);
+                directionalLight.castShadow = true;
+                directionalLight.shadow.mapSize.width = 2048;
+                directionalLight.shadow.mapSize.height = 2048;
+                directionalLight.shadow.camera.near = 0.5;
+                directionalLight.shadow.camera.far = 150;
+                directionalLight.shadow.camera.left = -50;
+                directionalLight.shadow.camera.right = 50;
+                directionalLight.shadow.camera.top = 50;
+                directionalLight.shadow.camera.bottom = -50;
+                scene.add(directionalLight);
+                scene.add(directionalLight.target);
+
+                // Create objects
+                createMainIsland(); // Will also create trees
+                createAnimals();
+                createSmallFloatingRocks();
+                createClouds();
+                createBirds();
+                createSkyBackground();
+
+                // Event Listeners
+                window.addEventListener('resize', onWindowResize, false);
+                document.addEventListener('mousemove', onMouseMove, false);
+
+                showMessage("The island is now teeming with life!", 3000);
+
+            } catch (error) {
+                console.error("Initialization error:", error);
+                showMessage("Error initializing scene: " + error.message, 5000);
+            }
+        }
+
+        // --- Object Creation Functions ---
+        function createMainIsland() {
+            // Main island body
+            const islandGeo = new THREE.IcosahedronGeometry(10, 1);
+            const islandMat = new THREE.MeshStandardMaterial({
+                color: 0x8B4513, flatShading: true, roughness: 0.8, metalness: 0.2
+            });
+            island = new THREE.Mesh(islandGeo, islandMat);
+            island.position.y = 0;
+            island.castShadow = true;
+            island.receiveShadow = true;
+            scene.add(island);
+
+            // Grass on top
+            const grassGeo = new THREE.CylinderGeometry(9, 9.5, 3, 8, 1, false);
+            const grassMat = new THREE.MeshStandardMaterial({
+                color: 0x228B22, flatShading: true, roughness: 0.9
+            });
+            const grass = new THREE.Mesh(grassGeo, grassMat);
+            grass.position.y = 4;
+            grass.castShadow = true;
+            island.add(grass); // Add as child of island
+
+            // Create Trees on the island
+            const treeCount = 7;
+            for (let i = 0; i < treeCount; i++) {
+                const treeGroup = new THREE.Group();
+
+                // Trunk
+                const trunkHeight = Math.random() * 2 + 2.5;
+                const trunkGeo = new THREE.CylinderGeometry(0.3, 0.5, trunkHeight, 5); // 5 segments for low-poly
+                const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5D4037, flatShading: true });
+                const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+                trunk.castShadow = true;
+                treeGroup.add(trunk);
+
+                // Canopy (using Icosahedron for a leafy look)
+                const canopySize = Math.random() * 1.5 + 1.5;
+                const canopyGeo = new THREE.IcosahedronGeometry(canopySize, 0); // Detail 0 for very low-poly
+                const canopyMat = new THREE.MeshStandardMaterial({ color: 0x4CAF50, flatShading: true }); // Leafy green
+                const canopy = new THREE.Mesh(canopyGeo, canopyMat);
+                canopy.position.y = trunkHeight / 2 + canopySize * 0.6; // Position canopy on top of trunk
+                canopy.castShadow = true;
+                treeGroup.add(canopy);
+
+                // Position tree on the grass area
+                const angle = (i / treeCount) * Math.PI * 2 + Math.random() * 0.5; // Distribute trees
+                const radius = Math.random() * 5 + 2.5; // Place on the grass area, not too close to edge
+                treeGroup.position.set(
+                    Math.cos(angle) * radius,
+                    4 + trunkHeight / 2 - 1.5, // Adjust Y to sit on grass (grass y + trunk_base_offset)
+                    Math.sin(angle) * radius
+                );
+                treeGroup.rotation.y = Math.random() * Math.PI;
+                island.add(treeGroup); // Add tree to the island group
+            }
+        }
+
+        function createAnimals() {
+            const animalCount = 3; // Create a few "sheep"
+            const sheepBodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, flatShading: true, roughness: 0.9 });
+            const sheepLegMat = new THREE.MeshStandardMaterial({ color: 0x424242, flatShading: true });
+
+            for (let i = 0; i < animalCount; i++) {
+                const animalGroup = new THREE.Group();
+
+                // Body
+                const bodyGeo = new THREE.BoxGeometry(1.5, 1, 1);
+                const body = new THREE.Mesh(bodyGeo, sheepBodyMat);
+                body.castShadow = true;
+                animalGroup.add(body);
+
+                // Head (optional, can be part of body for ultra low-poly)
+                const headGeo = new THREE.BoxGeometry(0.6, 0.6, 0.5);
+                const head = new THREE.Mesh(headGeo, sheepBodyMat);
+                head.position.set(0.8, 0.3, 0); // Position head in front of body
+                animalGroup.add(head);
+
+
+                // Legs (simple cylinders)
+                const legGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.7, 4);
+                const legPositions = [
+                    { x: 0.6, y: -0.5, z: 0.35 }, { x: 0.6, y: -0.5, z: -0.35 },
+                    { x: -0.6, y: -0.5, z: 0.35 }, { x: -0.6, y: -0.5, z: -0.35 }
+                ];
+                legPositions.forEach(pos => {
+                    const leg = new THREE.Mesh(legGeo, sheepLegMat);
+                    leg.position.set(pos.x, pos.y, pos.z);
+                    leg.castShadow = true;
+                    animalGroup.add(leg);
+                });
+
+                // Position animal on the grass
+                const angle = Math.random() * Math.PI * 2;
+                const radius = Math.random() * 4 + 1; // Place on grass, not too far out
+                animalGroup.position.set(
+                    Math.cos(angle) * radius,
+                    4 + 0.5, // On top of grass (grass y + half animal height approx)
+                    Math.sin(angle) * radius
+                );
+                animalGroup.rotation.y = Math.random() * Math.PI * 2; // Random orientation
+
+                animals.push({ mesh: animalGroup, initialY: animalGroup.position.y, bobSpeed: Math.random() * 0.4 + 0.2 });
+                island.add(animalGroup); // Add animal to the island group
+            }
+        }
+
+
+        function createSmallFloatingRocks() {
+            const rockMat = new THREE.MeshStandardMaterial({
+                color: 0x696969, flatShading: true, roughness: 0.9
+            });
+            for (let i = 0; i < 5; i++) {
+                const size = Math.random() * 2 + 1;
+                const rockGeo = new THREE.IcosahedronGeometry(size, 0);
+                const rock = new THREE.Mesh(rockGeo, rockMat);
+                rock.position.set(
+                    (Math.random() - 0.5) * 50, // Spread them a bit wider
+                    Math.random() * 15 - 7,
+                    (Math.random() - 0.5) * 50
+                );
+                rock.castShadow = true;
+                rock.receiveShadow = true;
+                smallRocks.push({mesh: rock, initialY: rock.position.y, bobSpeed: Math.random() * 0.2 + 0.1});
+                scene.add(rock);
+            }
+        }
+
+        function createClouds() {
+            const cloudMat = new THREE.MeshStandardMaterial({
+                color: 0xffffff, flatShading: true, opacity: 0.85, transparent: true, roughness: 0.95
+            });
+            for (let i = 0; i < 12; i++) { // More clouds
+                const cloudGroup = new THREE.Group();
+                const numPuffs = Math.floor(Math.random() * 4) + 4; // 4 to 7 puffs
+                for (let j = 0; j < numPuffs; j++) {
+                    const puffSize = Math.random() * 3.5 + 2.5; // Slightly larger puffs
+                    const puffGeo = new THREE.BoxGeometry(puffSize, puffSize * 0.7, puffSize * 0.8);
+                    const puff = new THREE.Mesh(puffGeo, cloudMat);
+                    puff.position.set(
+                        (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 2.5, (Math.random() - 0.5) * 3.5
+                    );
+                    puff.castShadow = true;
+                    cloudGroup.add(puff);
+                }
+                cloudGroup.position.set(
+                    (Math.random() - 0.5) * 90, Math.random() * 20 + 25, (Math.random() - 0.5) * 90
+                );
+                clouds.push({group: cloudGroup, speed: Math.random() * 0.4 + 0.15}); // Slightly varied speeds
+                scene.add(cloudGroup);
+            }
+        }
+
+        function createBirds() {
+            const birdCount = 8;
+            // Simple bird shape: a triangular prism (wedge) or a very flat tetrahedron
+            const birdGeo = new THREE.TetrahedronGeometry(0.5, 0); // Radius, detail
+            const birdMat = new THREE.MeshStandardMaterial({ color: 0x333333, flatShading: true });
+
+            for (let i = 0; i < birdCount; i++) {
+                const bird = new THREE.Mesh(birdGeo, birdMat);
+                bird.scale.set(1, 0.3, 1.5); // Make it look more bird-like (thin, wide)
+                bird.castShadow = true;
+
+                // Initial position and animation parameters
+                const orbitRadius = Math.random() * 15 + 25; // How far from center they orbit
+                const orbitSpeed = (Math.random() * 0.3 + 0.2) * (Math.random() > 0.5 ? 1 : -1); // Random speed and direction
+                const startAngle = Math.random() * Math.PI * 2;
+                const flightHeight = Math.random() * 10 + 20; // Height above island center
+
+                birds.push({
+                    mesh: bird,
+                    orbitRadius: orbitRadius,
+                    orbitSpeed: orbitSpeed,
+                    currentAngle: startAngle,
+                    flightHeight: flightHeight,
+                    bobOffset: Math.random() * Math.PI // For vertical bobbing
+                });
+                scene.add(bird);
+            }
+        }
+
+
+        function createSkyBackground() {
+            renderer.setClearColor(0x87ceeb, 1);
+        }
+
+        // --- Camera Update Function ---
+        function updateCameraPositionAndFocus() {
+            if (!camera || !island) return;
+
+            currentCameraPhi += (targetCameraPhi - currentCameraPhi) * LERP_FACTOR_CAMERA;
+            currentCameraTheta += (targetCameraTheta - currentCameraTheta) * LERP_FACTOR_CAMERA;
+
+            const focusPoint = new THREE.Vector3(
+                island.position.x,
+                island.position.y + 4, // Focus on grass top
+                island.position.z
+            );
+
+            camera.position.x = focusPoint.x + cameraRadius * Math.sin(currentCameraPhi) * Math.cos(currentCameraTheta);
+            camera.position.y = focusPoint.y + cameraRadius * Math.cos(currentCameraPhi);
+            camera.position.z = focusPoint.z + cameraRadius * Math.sin(currentCameraPhi) * Math.sin(currentCameraTheta);
+            camera.lookAt(focusPoint);
+        }
+
+
+        // --- Animation Loop ---
+        function animate() {
+            requestAnimationFrame(animate);
+            const delta = clock.getDelta();
+            const elapsedTime = clock.getElapsedTime();
+
+            // Island animation
+            if (island) {
+                island.position.y = Math.sin(elapsedTime * 0.25) * 0.4; // Slightly slower bob
+                island.rotation.y += 0.0008; // Slightly slower rotation
+            }
+
+            // Animal animation (gentle bobbing)
+            animals.forEach(animalData => {
+                animalData.mesh.position.y = animalData.initialY + Math.sin(elapsedTime * animalData.bobSpeed + animalData.mesh.position.x) * 0.05; // Very subtle bob
+            });
+
+            // Small rocks bobbing
+            smallRocks.forEach(rockData => {
+                rockData.mesh.position.y = rockData.initialY + Math.sin(elapsedTime * rockData.bobSpeed + rockData.mesh.position.x) * 0.3;
+                rockData.mesh.rotation.x += 0.002 * rockData.bobSpeed;
+                rockData.mesh.rotation.y += 0.0015 * rockData.bobSpeed;
+            });
+
+            // Cloud animation
+            clouds.forEach(cloudData => {
+                cloudData.group.position.x += cloudData.speed * delta;
+                if (cloudData.group.position.x > 70) { // Adjusted reset boundary
+                    cloudData.group.position.x = -70;
+                    cloudData.group.position.z = (Math.random() - 0.5) * 90;
+                }
+            });
+
+            // Bird animation (orbiting and bobbing)
+            birds.forEach(birdData => {
+                birdData.currentAngle += birdData.orbitSpeed * delta;
+                const centralPoint = island ? new THREE.Vector3(island.position.x, island.position.y + birdData.flightHeight, island.position.z) : new THREE.Vector3(0, birdData.flightHeight, 0);
+
+                birdData.mesh.position.x = centralPoint.x + Math.cos(birdData.currentAngle) * birdData.orbitRadius;
+                birdData.mesh.position.z = centralPoint.z + Math.sin(birdData.currentAngle) * birdData.orbitRadius;
+                // Add a gentle up/down bobbing motion
+                birdData.mesh.position.y = centralPoint.y + Math.sin(elapsedTime * 2 + birdData.bobOffset) * 0.5;
+
+                // Make birds always face the direction they are flying
+                // Calculate next position to determine direction
+                const nextX = centralPoint.x + Math.cos(birdData.currentAngle + 0.01) * birdData.orbitRadius; // Small angle increment
+                const nextZ = centralPoint.z + Math.sin(birdData.currentAngle + 0.01) * birdData.orbitRadius;
+                birdData.mesh.lookAt(nextX, birdData.mesh.position.y, nextZ); // LookAt keeps them oriented
+            });
+
+
+            // Dynamic lighting animation
+            if (directionalLight) {
+                const hue = (Math.sin(elapsedTime * 0.04) + 1) / 2; // Slower color shift
+                directionalLight.color.setHSL(0.1 + hue * 0.08, 0.75, 0.65); // Adjusted HSL values
+                directionalLight.position.x = 35 * Math.cos(elapsedTime * 0.025); // Wider light orbit
+                directionalLight.position.z = 35 * Math.sin(elapsedTime * 0.025);
+                directionalLight.target.position.copy(island ? island.position : new THREE.Vector3(0,0,0));
+            }
+            if (hemisphereLight) {
+                 const intensityFactor = (Math.sin(elapsedTime * 0.04 + Math.PI / 2) + 1) / 2;
+                 hemisphereLight.intensity = 0.5 + intensityFactor * 0.3; // Adjusted intensity
+            }
+
+            updateCameraPositionAndFocus();
+            renderer.render(scene, camera);
+        }
+
+        // --- Event Handlers ---
+        function onWindowResize() {
+            windowHalfX = window.innerWidth / 2;
+            windowHalfY = window.innerHeight / 2;
+            if (camera) {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+            }
+            if (renderer) {
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            }
+        }
+
+        function onMouseMove(event) {
+            mouseX = (event.clientX - windowHalfX) / windowHalfX;
+            mouseY = (event.clientY - windowHalfY) / windowHalfY;
+
+            targetCameraTheta = initialTheta - mouseX * MAX_ORBIT_DEVIATION_THETA;
+            targetCameraPhi = initialPhi + mouseY * MAX_ORBIT_DEVIATION_PHI;
+            targetCameraPhi = Math.max(0.15, Math.min(Math.PI - 0.15, targetCameraPhi)); // Adjusted clamp
+        }
+
+        // --- Start the application ---
+        window.onload = function() {
+            try {
+                init();
+                animate();
+            } catch (e) {
+                console.error("Error on load or during animation setup:", e);
+                showMessage("A critical error occurred: " + e.message, 7000);
+                const errorDiv = document.createElement('div');
+                errorDiv.style.cssText = 'position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);color:red;font-size:20px;';
+                errorDiv.textContent = 'Could not initialize the 3D scene. Check console.';
+                document.body.appendChild(errorDiv);
+            }
+        };
+    </script>
+</body>
+</html>
+

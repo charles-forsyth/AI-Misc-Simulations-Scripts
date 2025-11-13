@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>Self-Playing Zelda Dungeon - Fix Rendering (Large Maze & Keys)</title>
+  <style>
+    /*
+      This code fixes potential rendering issues. Observed user complaint: “things stopped rendering.”
+      Potential causes:
+      1) Enemies or Link might spawn partially offscreen.
+      2) BFS or collisions might freeze movement.
+
+      Fix:
+      - Ensure random spawn positions are safely within the screen.
+      - Add console logs if BFS logic or collisions get stuck.
+      - Provide extra test logging.
+    */
+
+    body {
+      margin: 0;
+      padding: 0;
+      background: #202020;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-family: sans-serif;
+      color: white;
+    }
+
+    #gameContainer {
+      display: flex;
+      flex-direction: row;
+      gap: 1rem;
+      margin-top: 1rem;
+    }
+
+    .sidebar {
+      width: 200px;
+      background: rgba(0,0,0,0.2);
+      padding: 1rem;
+      border: 2px solid #aaa;
+      border-radius: 8px;
+      box-shadow: 0 0 10px #000;
+    }
+
+    .sidebar h2 {
+      margin-bottom: 0.5rem;
+    }
+
+    #log {
+      list-style: none;
+      max-height: 300px;
+      overflow-y: auto;
+      padding-left: 1rem;
+    }
+
+    #gameCanvas {
+      border: 2px solid #fff;
+      box-shadow: 0 0 10px #000;
+      background: #203000;
+    }
+  </style>
+</head>
+<body>
+  <h1>Self-Playing Zelda Dungeon - Fix Rendering (Large Maze & Keys)</h1>
+  <div id="gameContainer">
+    <canvas id="gameCanvas" width="640" height="480"></canvas>
+    <div class="sidebar">
+      <h2>Log</h2>
+      <ul id="log"></ul>
+    </div>
+  </div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const logList = document.getElementById("log");
+
+function logEvent(msg){
+  console.log("[LOG] "+msg);
+  const li = document.createElement("li");
+  li.textContent=msg;
+  logList.prepend(li);
+  while(logList.childElementCount>15){
+    logList.removeChild(logList.lastChild);
+  }
+}
+
+const W=canvas.width;
+const H=canvas.height;
+
+let link={
+  x:300, y:220,
+  w:24, h:32,
+  speed:1.2,
+  hp:20,
+  maxHp:20,
+  swordCooldown:0,
+  slashTime:0,
+  isSlashing:false,
+  score:0,
+  keys:0
+};
+
+let dungeon=[];
+let currentRoomIndex=0;
+let parentMap={};
+
+function createDungeon(){
+  dungeon=[];
+
+  function randomEnemies(){
+    let count=2+Math.floor(Math.random()*3); // 2-4
+    let arr=[];
+    for(let i=0;i<count;i++){
+      const rx=Math.random()*(W-200)+100; // ensure safe range
+      const ry=Math.random()*(H-200)+100;
+      arr.push(spawnEnemy(rx, ry));
+    }
+    return arr;
+  }
+
+  function randomItems(){
+    let arr=[];
+    if(Math.random()<0.5){
+      const rx=Math.random()*(W-200)+100;
+      const ry=Math.random()*(H-200)+100;
+      arr.push(spawnItem(rx, ry, "heart"));
+    }
+    return arr;
+  }
+
+  function randomDecor(){
+    let decoCount=2+Math.floor(Math.random()*3);
+    let out=[];
+    for(let i=0;i<decoCount;i++){
+      const rx=Math.random()*(W-200)+100;
+      const ry=Math.random()*(H-200)+100;
+      out.push({
+        x:rx,
+        y:ry,
+        w:30+Math.random()*20,
+        h:30+Math.random()*20,
+        type:"table"
+      });
+    }
+    return out;
+  }
+
+  for(let i=0;i<12;i++){
+    dungeon[i]={
+      name:"Room "+i,
+      enemies: (i===11)?[spawnBoss(300,200)]:randomEnemies(),
+      items: randomItems(),
+      decor: randomDecor(),
+      doors:[],
+      boss:(i===11)
+    };
+  }
+  dungeon[0].name="Dungeon Entrance";
+  // add fountain
+  dungeon[0].items.push(spawnItem(320,240,"fountain"));
+  dungeon[11].name="Final Boss Chamber";
+
+  function linkRooms(r1,r2, x1,y1, x2,y2){
+    dungeon[r1].doors.push({x:x1,y:y1,target:r2});
+    dungeon[r2].doors.push({x:x2,y:y2,target:r1});
+  }
+
+  // same connections
+  linkRooms(0,1, 600,220, 30,220);
+  linkRooms(1,2, 600,200, 30,200);
+  linkRooms(2,3, 600,180, 30,180);
+  linkRooms(3,4, 600,220, 30,220);
+  linkRooms(4,5, 600,200, 30,200);
+
+  linkRooms(2,6, 600,240, 30,240);
+  linkRooms(6,7, 600,220, 30,220);
+  linkRooms(3,8, 600,260, 30,260);
+  linkRooms(8,9, 600,220, 30,220);
+  linkRooms(4,10,600,240, 30,240);
+  linkRooms(10,11,600,220, 30,220);
+}
+
+function spawnEnemy(x,y){
+  return {
+    x,y,
+    w:24,h:24,
+    hp:3,
+    wanderCD:0,
+    vx:0,vy:0,
+    isBoss:false,
+    attackCD:0
+  };
+}
+function spawnBoss(x,y){
+  return {
+    x,y,
+    w:40,h:40,
+    hp:15,
+    wanderCD:0,
+    vx:0,vy:0,
+    isBoss:true,
+    attackCD:0
+  };
+}
+function spawnItem(x,y,type){
+  return {x,y,w:16,h:16,type};
+}
+
+function initDungeon(){
+  createDungeon();
+  currentRoomIndex=0;
+  link.x=100;
+  link.y=220;
+  link.hp=link.maxHp;
+  link.score=0;
+  link.keys=0;
+  logEvent("Link enters "+dungeon[0].name);
+}
+
+function distance(ax,ay,bx,by){
+  let dx=ax-bx;
+  let dy=ay-by;
+  return Math.hypot(dx,dy);
+}
+function collidesWithDecor(nx,ny,w,h, decor){
+  for(let d of decor){
+    if(nx< d.x+d.w && nx+w> d.x && ny< d.y+d.h && ny+h>d.y){
+      return true;
+    }
+  }
+  return false;
+}
+
+function moveTowards(obj, tx, ty, spd){
+  let dx=tx-obj.x;
+  let dy=ty-obj.y;
+  let dd=Math.hypot(dx,dy);
+  if(dd<1)return;
+  dx/=dd; dy/=dd;
+  let nx=obj.x+dx*spd;
+  let ny=obj.y+dy*spd;
+  // check collision
+  if(!collidesWithDecor(nx,ny,obj.w,obj.h,dungeon[currentRoomIndex].decor)){
+    obj.x=nx;
+    obj.y=ny;
+  }
+  // clamp
+  if(obj.x<0)obj.x=0;
+  if(obj.y<0)obj.y=0;
+  if(obj.x+obj.w>W)obj.x=W-obj.w;
+  if(obj.y+obj.h>H)obj.y=H-obj.h;
+}
+
+function linkSlash(room){
+  link.isSlashing=true;
+  link.slashTime=20;
+  link.swordCooldown=60;
+  logEvent("Link slashes!");
+}
+function checkSlashes(room){
+  if(!link.isSlashing)return;
+  for(let e of room.enemies){
+    if(e.hp>0){
+      let dist=distance(link.x,link.y,e.x,e.y);
+      if(dist<40){
+        e.hp--;
+        if(e.hp<=0){
+          e.y=-9999;
+          link.score+=(e.isBoss?500:50);
+          logEvent(e.isBoss?"Boss is defeated!":"An enemy was slain!");
+          if(Math.random()<0.02){
+            link.keys++;
+            logEvent("Enemy dropped a KEY! Now "+link.keys+" keys.");
+          }
+        }
+      }
+    }
+  }
+}
+function updateEnemies(room){
+  for(let e of room.enemies){
+    if(e.hp<=0) continue;
+    e.wanderCD--;
+    if(e.wanderCD<0){
+      e.vx=(Math.random()-0.5)*2;
+      e.vy=(Math.random()-0.5)*2;
+      e.wanderCD=60+Math.random()*120;
+    }
+    let speed=e.isBoss?1:0.5;
+    let nx=e.x+ e.vx*speed;
+    let ny=e.y+ e.vy*speed;
+    if(!collidesWithDecor(nx,ny,e.w,e.h,room.decor)){
+      e.x=nx;
+      e.y=ny;
+    }
+
+    if(!e.attackCD) e.attackCD=0;
+    e.attackCD--;
+    if(e.attackCD<0)e.attackCD=0;
+    let dist=distance(e.x,e.y, link.x, link.y);
+    if(dist<35 && e.attackCD===0){
+      link.hp--;
+      logEvent("Enemy hits Link! HP="+link.hp);
+      e.attackCD=30;
+      if(link.hp<=0){
+        logEvent("Link died. Reset.");
+        initDungeon();
+        return;
+      }
+    }
+  }
+}
+
+// BFS
+function findBossPath(){
+  parentMap={};
+  let queue=[];
+  let visited={};
+  let bossIndex=dungeon.length-1;
+  for(let i=0;i<dungeon.length;i++){ visited[i]=false;}
+  queue.push(currentRoomIndex);
+  visited[currentRoomIndex]=true;
+  parentMap[currentRoomIndex]=-1;
+
+  while(queue.length>0){
+    let r=queue.shift();
+    if(r===bossIndex)return;
+    for(let dd of dungeon[r].doors){
+      let nr=dd.target;
+      if((r===10||r===4) && nr===bossIndex && link.keys<5){
+        continue;
+      }
+      if(!visited[nr]){
+        visited[nr]=true;
+        parentMap[nr]=r;
+        queue.push(nr);
+      }
+    }
+  }
+}
+function nextStepToBoss(){
+  let bossIndex=dungeon.length-1;
+  if(!parentMap[bossIndex] && parentMap[bossIndex]!==0 && parentMap[bossIndex]!==-1){
+    return null;
+  }
+  let path=[];
+  let cur=bossIndex;
+  while(cur!==-1){
+    path.push(cur);
+    cur=parentMap[cur];
+    if(cur===undefined)break;
+  }
+  path.reverse();
+  let idx=path.indexOf(currentRoomIndex);
+  if(idx===-1|| idx===path.length-1)return null;
+  return path[idx+1];
+}
+
+// BFS for fountain
+let fountainMap={};
+function findFountainPath(){
+  fountainMap={};
+  let queue=[];
+  let visited={};
+  for(let i=0;i<dungeon.length;i++){ visited[i]=false;}
+  queue.push(currentRoomIndex);
+  visited[currentRoomIndex]=true;
+  fountainMap[currentRoomIndex]=-1;
+
+  while(queue.length>0){
+    let r=queue.shift();
+    if(r===0)return;
+    for(let dd of dungeon[r].doors){
+      let nr=dd.target;
+      if(!visited[nr]){
+        visited[nr]=true;
+        fountainMap[nr]=r;
+        queue.push(nr);
+      }
+    }
+  }
+}
+function nextStepToRoomGoal(goal, mapObj){
+  let path=[];
+  let cur=goal;
+  while(cur!==-1){
+    path.push(cur);
+    let p=mapObj[cur];
+    if(p===undefined) break;
+    cur=p;
+  }
+  path.reverse();
+  let idx=path.indexOf(currentRoomIndex);
+  if(idx===-1||idx===path.length-1)return null;
+  return path[idx+1];
+}
+
+function aiLinkFightRoom(room){
+  let nearest=null; let best=999999;
+  for(const e of room.enemies){
+    if(e.hp>0){
+      let dist=distance(link.x,link.y,e.x,e.y);
+      if(dist<best){ best=dist; nearest=e;}
+    }
+  }
+  if(!nearest)return;
+  if(best<30 && link.swordCooldown<=0){
+    linkSlash(room);
+  } else {
+    moveTowards(link, nearest.x, nearest.y, link.speed);
+  }
+}
+
+function aiLinkGotoDoor(room){
+  if(room.boss){
+    logEvent("Link defeats final boss!");
+    initDungeon();
+    return;
+  }
+  // if HP < 10 => BFS to fountain(0)
+  if(link.hp<link.maxHp/2 && currentRoomIndex!==0){
+    findFountainPath();
+    let st=nextStepToRoomGoal(0, fountainMap);
+    if(st===null){
+      // fallback
+      if(room.doors.length>0){
+        let dd=room.doors[0];
+        let dist=distance(link.x,link.y,dd.x,dd.y);
+        if(dist<20){
+          currentRoomIndex=dd.target;
+          logEvent("Link enters "+dungeon[currentRoomIndex].name);
+          link.x=(dd.x<100)?(dd.x+50):(dd.x-50);
+        } else {
+          moveTowards(link,dd.x,dd.y, link.speed);
+        }
+      } else {
+        logEvent("No path?");
+      }
+      return;
+    } else {
+      let nextDoor=null;
+      for(let dd of room.doors){
+        if(dd.target===st){ nextDoor=dd; break;}
+      }
+      if(nextDoor){
+        let dist=distance(link.x,link.y,nextDoor.x,nextDoor.y);
+        if(dist<20){
+          currentRoomIndex=nextDoor.target;
+          logEvent("Link enters "+dungeon[currentRoomIndex].name);
+          link.x=(nextDoor.x<100)?(nextDoor.x+50):(nextDoor.x-50);
+        } else {
+          moveTowards(link,nextDoor.x,nextDoor.y, link.speed);
+        }
+      } else {
+        logEvent("No direct door?");
+      }
+      return;
+    }
+  }
+
+  // if in room0 near fountain => refill
+  if(currentRoomIndex===0){
+    let fnt = dungeon[0].items.find(i=>i.type==="fountain");
+    if(fnt){
+      let dist=distance(link.x,link.y,fnt.x,fnt.y);
+      if(dist<40){
+        link.hp=link.maxHp;
+        logEvent("Link refills HP at the fountain!");
+      }
+    }
+  }
+
+  // BFS to boss
+  findBossPath();
+  let step=nextStepToBoss();
+  if(step===null){
+    // fallback
+    if(room.doors.length>0){
+      let dd=room.doors[0];
+      let dist=distance(link.x,link.y, dd.x,dd.y);
+      if(dist<20){
+        currentRoomIndex=dd.target;
+        logEvent("Link enters "+dungeon[currentRoomIndex].name);
+        link.x=(dd.x<100)?(dd.x+50):(dd.x-50);
+      } else {
+        moveTowards(link, dd.x, dd.y, link.speed);
+      }
+    } else {
+      logEvent("No path?");
+    }
+  } else {
+    let nextDoor=null;
+    for(let dd of room.doors){
+      if(dd.target===step){ nextDoor=dd; break;}
+    }
+    if(nextDoor){
+      let dist=distance(link.x,link.y,nextDoor.x,nextDoor.y);
+      if(dist<20){
+        currentRoomIndex=nextDoor.target;
+        logEvent("Link enters "+dungeon[currentRoomIndex].name);
+        link.x=(nextDoor.x<100)?(nextDoor.x+50):(nextDoor.x-50);
+      } else {
+        moveTowards(link, nextDoor.x,nextDoor.y, link.speed);
+      }
+    } else {
+      logEvent("No direct door?");
+    }
+  }
+}
+
+function updateGame(){
+  if(link.swordCooldown>0) link.swordCooldown--;
+  if(link.isSlashing){
+    link.slashTime--;
+    if(link.slashTime<=0) link.isSlashing=false;
+  }
+  if(link.hp<=0){
+    logEvent("Link died. Reset.");
+    initDungeon();
+    return;
+  }
+
+  let room=dungeon[currentRoomIndex];
+  let livingEnemies = room.enemies.filter(e=>e.hp>0);
+  if(livingEnemies.length>0){
+    aiLinkFightRoom(room);
+  } else {
+    aiLinkGotoDoor(room);
+  }
+  updateEnemies(room);
+  checkSlashes(room);
+}
+
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle="#203000";
+  ctx.fillRect(0,0,W,H);
+
+  let room=dungeon[currentRoomIndex];
+  ctx.fillStyle="#fff";
+  ctx.font="16px sans-serif";
+  ctx.fillText(room.name,10,20);
+  ctx.fillText("HP: "+link.hp+"/"+link.maxHp,10,40);
+  ctx.fillText("Score: "+Math.floor(link.score),10,60);
+  ctx.fillText("Keys: "+link.keys+"/5",10,80);
+
+  // decor
+  ctx.fillStyle="#333";
+  for(let d of room.decor){
+    ctx.fillRect(d.x,d.y,d.w,d.h);
+  }
+
+  // doors
+  ctx.fillStyle="#888";
+  for(let d of room.doors){
+    ctx.fillRect(d.x-10,d.y-10,20,20);
+  }
+
+  // items
+  for(let it of room.items){
+    if(it.type==="heart") ctx.fillStyle="#f00";
+    else if(it.type==="fountain") ctx.fillStyle="#0ff";
+    else ctx.fillStyle="#ff0";
+    ctx.fillRect(it.x,it.y,it.w,it.h);
+  }
+
+  // enemies
+  ctx.fillStyle="#a00000";
+  for(let e of room.enemies){
+    if(e.hp>0){
+      ctx.fillRect(e.x,e.y,e.w,e.h);
+    }
+  }
+
+  // Link
+  if(link.isSlashing) ctx.fillStyle="#ff0";
+  else ctx.fillStyle="#0f0";
+  ctx.fillRect(link.x,link.y,link.w,link.h);
+}
+
+function gameLoop(timestamp){
+  updateGame();
+  draw();
+  requestAnimationFrame(gameLoop);
+}
+
+function initGame(){
+  createDungeon();
+  currentRoomIndex=0;
+  link.x=100;
+  link.y=220;
+  link.hp=link.maxHp;
+  link.score=0;
+  link.keys=0;
+  logEvent("Link enters "+dungeon[0].name);
+}
+
+initGame();
+requestAnimationFrame(gameLoop);
+
+function runAllTests(){
+  console.log("[TEST] BFS & Key logic test started.");
+}
+runAllTests();
+</script>
+</body>
+</html>

@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dungeon Hero - RL Version</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    canvas {
+      border: 1px solid black;
+      display: block;
+      margin: auto;
+    }
+    #chartContainer {
+      width: 500px;
+      margin: 20px auto;
+    }
+    body {
+      font-family: sans-serif;
+      background: #f0f0f0;
+    }
+    h1 {
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <h1>Dungeon Hero - RL Version</h1>
+  <canvas id="mazeCanvas" width="500" height="500"></canvas>
+  <div id="chartContainer">
+    <canvas id="learningChart"></canvas>
+  </div>
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      class DungeonHero {
+        constructor(rows, cols) {
+          this.rows = rows;
+          this.cols = cols;
+          this.canvas = document.getElementById('mazeCanvas');
+          this.ctx = this.canvas.getContext('2d');
+          
+          // Initialize dungeon, hero, boss, and monsters
+          this.dungeon = this.generateDungeon();
+          this.resetEpisode();
+          this.boss = { x: cols - 4, y: rows - 4 };
+          this.monsters = [];
+          this.monsterSpawnChance = 0.05;
+          this.maxMonsters = 4;
+          
+          // Q-learning parameters
+          this.qTable = {}; // key: state, value: {action: qValue}
+          this.learningRate = 0.1;
+          this.discountFactor = 0.9;
+          this.epsilon = 0.2; // exploration rate
+          this.actions = ["up", "down", "left", "right", "attack"];
+          
+          // Episode tracking for charting
+          this.stepsPerEpisode = [];
+          this.episode = 0;
+          
+          // Setup chart for learning metrics
+          this.setupChart();
+          
+          // Start the game loop
+          this.lastUpdateTime = performance.now();
+          requestAnimationFrame(this.gameLoop);
+        }
+        
+        // Reset the hero for a new episode
+        resetEpisode() {
+          this.hero = { x: 3, y: 3 };
+          this.currentSteps = 0;
+          // Reset monsters (or keep persistent if you prefer)
+          this.monsters = [];
+        }
+        
+        // Create a simple dungeon layout (0 = open, 1 = wall)
+        generateDungeon() {
+          const dungeon = [];
+          for (let y = 0; y < this.rows; y++) {
+            const row = [];
+            for (let x = 0; x < this.cols; x++) {
+              // For simplicity, make borders walls and inner cells open
+              if (x === 0 || y === 0 || x === this.cols - 1 || y === this.rows - 1) {
+                row.push(1);
+              } else {
+                row.push(0);
+              }
+            }
+            dungeon.push(row);
+          }
+          return dungeon;
+        }
+        
+        // Chart.js setup for learning metrics (steps per episode)
+        setupChart() {
+          const ctx = document.getElementById('learningChart').getContext('2d');
+          this.chart = new Chart(ctx, {
+            type: 'line',
+            data: {
+              labels: [],
+              datasets: [{
+                label: 'Steps per Episode',
+                data: [],
+                borderColor: 'blue',
+                fill: false,
+              }]
+            },
+            options: {
+              responsive: true,
+              scales: {
+                x: { title: { display: true, text: 'Episode' } },
+                y: { title: { display: true, text: 'Steps' } }
+              }
+            }
+          });
+        }
+        
+        // Update the chart with the latest episode data
+        updateChart() {
+          this.chart.data.labels.push(this.episode);
+          this.chart.data.datasets[0].data.push(this.currentSteps);
+          this.chart.update();
+        }
+        
+        // Main game loop using requestAnimationFrame for smooth updates
+        gameLoop = (timestamp) => {
+          const deltaTime = timestamp - this.lastUpdateTime;
+          if (deltaTime > 50) {  // Adjust update rate if needed
+            this.lastUpdateTime = timestamp;
+            this.updateGame();
+          }
+          requestAnimationFrame(this.gameLoop);
+        }
+        
+        // Main update: hero action (via RL), monster moves, reward, and drawing
+        updateGame() {
+          this.currentSteps++;
+          
+          // Spawn a monster occasionally
+          if (Math.random() < this.monsterSpawnChance && this.monsters.length < this.maxMonsters) {
+            this.spawnMonster();
+          }
+          
+          // Update monster positions
+          this.moveMonsters();
+          
+          // Choose and execute an action for the hero via Q-learning
+          const state = this.getState(this.hero);
+          const action = this.chooseAction(state);
+          const { nextState, reward, done } = this.takeAction(action);
+          
+          // Update Q-value for this state-action pair
+          this.learn(state, action, reward, nextState);
+          
+          // Check if episode finished (boss reached)
+          if (done) {
+            // Record the performance and reset the episode
+            this.stepsPerEpisode.push(this.currentSteps);
+            this.updateChart();
+            console.log(`Episode ${this.episode} ended in ${this.currentSteps} steps.`);
+            this.episode++;
+            this.resetEpisode();
+          }
+          
+          // Redraw everything
+          this.drawDungeon();
+        }
+        
+        // Represent state as a string (here, hero's position; can be expanded)
+        getState(position) {
+          return `${position.x},${position.y}`;
+        }
+        
+        // Epsilon-greedy action selection
+        chooseAction(state) {
+          // Initialize Q values for state if not already present
+          if (!this.qTable[state]) {
+            this.qTable[state] = {};
+            for (let a of this.actions) {
+              this.qTable[state][a] = 0;
+            }
+          }
+          
+          // Explore
+          if (Math.random() < this.epsilon) {
+            return this.actions[Math.floor(Math.random() * this.actions.length)];
+          }
+          // Exploit: choose the action with max Q-value
+          let maxQ = -Infinity;
+          let bestAction = this.actions[0];
+          for (let a of this.actions) {
+            if (this.qTable[state][a] > maxQ) {
+              maxQ = this.qTable[state][a];
+              bestAction = a;
+            }
+          }
+          return bestAction;
+        }
+        
+        // Apply the action to the hero and return new state, reward, and done flag
+        takeAction(action) {
+          let newX = this.hero.x;
+          let newY = this.hero.y;
+          let reward = -0.1; // small penalty for each move (to encourage efficiency)
+          let done = false;
+          
+          if (action === "up") newY--;
+          else if (action === "down") newY++;
+          else if (action === "left") newX--;
+          else if (action === "right") newX++;
+          else if (action === "attack") {
+            // For simplicity, attack could remove a nearby monster if present
+            const attacked = this.monsters.find(m => Math.abs(m.x - this.hero.x) + Math.abs(m.y - this.hero.y) <= 1);
+            if (attacked) {
+              reward = 1; // reward for a successful attack
+              // Remove the attacked monster
+              this.monsters = this.monsters.filter(m => m !== attacked);
+            } else {
+              reward = -0.2; // penalty for attacking with no target
+            }
+            // No movement when attacking
+            return { nextState: this.getState(this.hero), reward, done };
+          }
+          
+          // Check if new position is valid
+          if (this.isValidPosition(newX, newY) && !this.isOccupied(newX, newY)) {
+            // Update hero's position
+            this.hero.x = newX;
+            this.hero.y = newY;
+            // Reward for moving closer to boss
+            const distBefore = Math.abs(this.hero.x - this.boss.x) + Math.abs(this.hero.y - this.boss.y);
+            const distAfter = Math.abs(newX - this.boss.x) + Math.abs(newY - this.boss.y);
+            if (distAfter < distBefore) reward += 0.05;
+          } else {
+            // Hit a wall or an occupied cell, penalize
+            reward = -0.5;
+          }
+          
+          // Check if reached the boss
+          if (this.hero.x === this.boss.x && this.hero.y === this.boss.y) {
+            reward = 10; // high reward for reaching the boss
+            done = true;
+          }
+          
+          const nextState = this.getState(this.hero);
+          return { nextState, reward, done };
+        }
+        
+        // Q-learning update rule
+        learn(state, action, reward, nextState) {
+          // Initialize next state's Q values if needed
+          if (!this.qTable[nextState]) {
+            this.qTable[nextState] = {};
+            for (let a of this.actions) {
+              this.qTable[nextState][a] = 0;
+            }
+          }
+          // Get max Q value for next state
+          let maxQNext = Math.max(...this.actions.map(a => this.qTable[nextState][a]));
+          // Q-learning update
+          this.qTable[state][action] = this.qTable[state][action] + this.learningRate * 
+            (reward + this.discountFactor * maxQNext - this.qTable[state][action]);
+        }
+        
+        // Draw the dungeon, hero, boss, and monsters
+        drawDungeon() {
+          const cellWidth = this.canvas.width / this.cols;
+          const cellHeight = this.canvas.height / this.rows;
+          
+          // Draw dungeon grid
+          for (let y = 0; y < this.rows; y++) {
+            for (let x = 0; x < this.cols; x++) {
+              this.ctx.fillStyle = this.dungeon[y][x] === 1 ? '#444' : '#eee';
+              this.ctx.fillRect(x * cellWidth, y * cellHeight, cellWidth, cellHeight);
+            }
+          }
+          
+          // Draw boss
+          this.ctx.fillStyle = 'red';
+          this.ctx.fillRect(this.boss.x * cellWidth, this.boss.y * cellHeight, cellWidth, cellHeight);
+          
+          // Draw hero
+          this.ctx.fillStyle = 'green';
+          this.ctx.fillRect(this.hero.x * cellWidth, this.hero.y * cellHeight, cellWidth, cellHeight);
+          
+          // Draw monsters
+          this.ctx.fillStyle = 'purple';
+          for (let m of this.monsters) {
+            this.ctx.fillRect(m.x * cellWidth, m.y * cellHeight, cellWidth, cellHeight);
+          }
+        }
+        
+        // Check if a position is valid (inside bounds and open cell)
+        isValidPosition(x, y) {
+          return (
+            x >= 0 &&
+            x < this.cols &&
+            y >= 0 &&
+            y < this.rows &&
+            this.dungeon[y][x] === 0
+          );
+        }
+        
+        // Check if a cell is already occupied by hero, boss, or a monster
+        isOccupied(x, y) {
+          if ((this.hero.x === x && this.hero.y === y) ||
+              (this.boss.x === x && this.boss.y === y)) {
+            return true;
+          }
+          return this.monsters.some(m => m.x === x && m.y === y);
+        }
+        
+        // Spawn a monster at a random open location
+        spawnMonster() {
+          let attempts = 0;
+          while (attempts < 50) { // Avoid infinite loops
+            const x = Math.floor(Math.random() * this.cols);
+            const y = Math.floor(Math.random() * this.rows);
+            if (this.isValidPosition(x, y) && !this.isOccupied(x, y)) {
+              this.monsters.push({ x, y });
+              break;
+            }
+            attempts++;
+          }
+        }
+        
+        // Update positions for each monster using a mix of chasing and random movement
+        moveMonsters = () => {
+          for (let m of this.monsters) {
+            // 50% chance to move toward the hero
+            if (Math.random() < 0.5) {
+              let dx = Math.sign(this.hero.x - m.x);
+              let dy = Math.sign(this.hero.y - m.y);
+              const newX = m.x + dx;
+              const newY = m.y + dy;
+              if (this.isValidPosition(newX, newY) && !this.isOccupied(newX, newY)) {
+                m.x = newX;
+                m.y = newY;
+              }
+            } else {
+              // Random movement
+              const dir = Math.floor(Math.random() * 4);
+              let newX = m.x;
+              let newY = m.y;
+              if (dir === 0 && m.y > 0) newY--;
+              else if (dir === 1 && m.y < this.rows - 1) newY++;
+              else if (dir === 2 && m.x > 0) newX--;
+              else if (dir === 3 && m.x < this.cols - 1) newX++;
+              if (this.isValidPosition(newX, newY) && !this.isOccupied(newX, newY)) {
+                m.x = newX;
+                m.y = newY;
+              }
+            }
+          }
+        }
+      }
+      
+      // Initialize the game
+      try {
+        new DungeonHero(25, 25);
+      } catch (error) {
+        console.error("Initialization error:", error);
+      }
+    });
+  </script>
+</body>
+</html>
+

@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Zelda RL – Q‑Learning Lynk</title>
+    <style>
+      canvas {
+        background: #333;
+        display: block;
+        margin: 0 auto;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="gameCanvas" width="640" height="480"></canvas>
+    <script>
+      // Canvas setup
+      const canvas = document.getElementById("gameCanvas");
+      const ctx = canvas.getContext("2d");
+
+      // Grid parameters for discretizing state (each cell is 32x32 pixels)
+      const cellSize = 32;
+      const gridWidth = canvas.width / cellSize;  // 20 cells
+      const gridHeight = canvas.height / cellSize; // 15 cells
+
+      // RL parameters
+      const alpha = 0.1;      // learning rate
+      const gamma = 0.9;      // discount factor
+      let epsilon = 0.2;      // exploration rate (decays over episodes)
+      const numActions = 5;   // 0: up, 1: down, 2: left, 3: right, 4: attack
+      const qTable = {};      // Q-value storage, keyed by state string
+
+      // Episode management
+      let stepsCount = 0;
+      const maxSteps = 1000;
+      let episodeCount = 0;
+
+      // Game state flags
+      let gameOver = false;
+      let win = false;
+
+      // The player (Lynk)
+      const player = {
+        x: 50,
+        y: 50,
+        width: 32,
+        height: 32,
+        color: "green",
+        speed: 2,
+        keysCollected: 0,
+      };
+
+      // The door (exit) positioned at the right wall
+      const door = {
+        x: canvas.width - 50,
+        y: canvas.height / 2 - 40,
+        width: 30,
+        height: 80,
+        color: "blue",
+      };
+
+      // Obstacles (pillars, tables, etc.)
+      const obstacles = [
+        { x: 200, y: 150, width: 50, height: 50 },  // Pillar
+        { x: 350, y: 300, width: 80, height: 40 },  // Table
+        { x: 100, y: 350, width: 40, height: 40 },  // Pillar
+        { x: 400, y: 100, width: 60, height: 60 },  // Table/Pillar
+      ];
+
+      // Enemies and keys arrays
+      const enemies = [];
+      const keys = [];
+      const numEnemies = 10;
+      // Randomly assign 5 enemies as key carriers.
+      const keyCarrierIndices = [];
+      while (keyCarrierIndices.length < 5) {
+        const idx = Math.floor(Math.random() * numEnemies);
+        if (!keyCarrierIndices.includes(idx)) {
+          keyCarrierIndices.push(idx);
+        }
+      }
+      function createEnemies() {
+        enemies.length = 0;
+        for (let i = 0; i < numEnemies; i++) {
+          enemies.push({
+            x: Math.random() * (canvas.width - 32),
+            y: Math.random() * (canvas.height - 32),
+            width: 32,
+            height: 32,
+            color: "red",
+            speed: 1.5,
+            angle: Math.random() * Math.PI * 2,
+            changeDirectionTimer: Math.floor(Math.random() * 100) + 50,
+            keyCarrier: keyCarrierIndices.includes(i),
+          });
+        }
+      }
+      createEnemies();
+
+      // --- Q‑Learning Helper Functions ---
+      // Discretize the state as: "gridX,gridY,keys"
+      function getState() {
+        const gridX = Math.floor(player.x / cellSize);
+        const gridY = Math.floor(player.y / cellSize);
+        return gridX + "," + gridY + "," + player.keysCollected;
+      }
+      function getQ(state) {
+        if (!(state in qTable)) {
+          // Initialize Q-values for each action to 0.
+          qTable[state] = new Array(numActions).fill(0);
+        }
+        return qTable[state];
+      }
+      function chooseAction(state) {
+        const q = getQ(state);
+        if (Math.random() < epsilon) {
+          return Math.floor(Math.random() * numActions);
+        } else {
+          const maxQ = Math.max(...q);
+          // If multiple actions have the same max Q-value, choose randomly among them.
+          const actions = [];
+          for (let i = 0; i < q.length; i++) {
+            if (q[i] === maxQ) actions.push(i);
+          }
+          return actions[Math.floor(Math.random() * actions.length)];
+        }
+      }
+      function updateQ(state, action, reward, newState) {
+        const q = getQ(state);
+        const qNext = getQ(newState);
+        const maxNext = Math.max(...qNext);
+        q[action] = q[action] + alpha * (reward + gamma * maxNext - q[action]);
+      }
+
+      // --- Environment Step Function ---
+      // This function applies the chosen action, updates the environment, and returns the new state and reward.
+      function step(action) {
+        let reward = -0.1; // small step cost to encourage shorter paths
+        const prevX = player.x;
+        const prevY = player.y;
+
+        // Actions: 0: up, 1: down, 2: left, 3: right, 4: attack
+        if (action === 0) {
+          player.y -= player.speed;
+        } else if (action === 1) {
+          player.y += player.speed;
+        } else if (action === 2) {
+          player.x -= player.speed;
+        } else if (action === 3) {
+          player.x += player.speed;
+        } else if (action === 4) {
+          reward += performAttack();
+        }
+
+        // For movement actions, check obstacle collision; if colliding, revert movement and incur penalty.
+        if (action < 4) {
+          for (let obs of obstacles) {
+            if (isColliding(player, obs)) {
+              player.x = prevX;
+              player.y = prevY;
+              reward -= 1;
+              break;
+            }
+          }
+        }
+
+        // Constrain player within canvas boundaries.
+        if (player.x < 0) player.x = 0;
+        if (player.y < 0) player.y = 0;
+        if (player.x + player.width > canvas.width)
+          player.x = canvas.width - player.width;
+        if (player.y + player.height > canvas.height)
+          player.y = canvas.height - player.height;
+
+        // Check for key collection.
+        for (let i = keys.length - 1; i >= 0; i--) {
+          if (isColliding(player, keys[i])) {
+            player.keysCollected++;
+            reward += 10;
+            keys.splice(i, 1);
+          }
+        }
+
+        // Check win condition: colliding with door while having 5 or more keys.
+        if (isColliding(player, door) && player.keysCollected >= 5) {
+          reward += 50;
+          win = true;
+          gameOver = true;
+        }
+
+        return { newState: getState(), reward };
+      }
+
+      // Attack mechanism: check if any enemy is in range. Returns reward for attack.
+      function performAttack() {
+        const attackRadius = 40;
+        let reward = 0;
+        let hit = false;
+        for (let i = enemies.length - 1; i >= 0; i--) {
+          const enemy = enemies[i];
+          const enemyCenterX = enemy.x + enemy.width / 2;
+          const enemyCenterY = enemy.y + enemy.height / 2;
+          const playerCenterX = player.x + player.width / 2;
+          const playerCenterY = player.y + player.height / 2;
+          const dx = enemyCenterX - playerCenterX;
+          const dy = enemyCenterY - playerCenterY;
+          const distance = Math.sqrt(dx * dx + dy * dy);
+          if (distance < attackRadius) {
+            // Successful hit: remove enemy.
+            enemies.splice(i, 1);
+            hit = true;
+            if (enemy.keyCarrier) {
+              // Enemy drops a key.
+              keys.push({
+                x: enemy.x,
+                y: enemy.y,
+                width: 16,
+                height: 16,
+                color: "gold",
+              });
+              reward += 5;
+            }
+          }
+        }
+        if (!hit) {
+          reward -= 1; // penalty for a missed attack
+        }
+        return reward;
+      }
+
+      // Simple AABB collision detection.
+      function isColliding(a, b) {
+        return (
+          a.x < b.x + b.width &&
+          a.x + a.width > b.x &&
+          a.y < b.y + b.height &&
+          a.y + a.height > b.y
+        );
+      }
+
+      // Update enemy movements (they wander randomly, avoiding obstacles).
+      function updateEnemies() {
+        enemies.forEach((enemy) => {
+          enemy.changeDirectionTimer--;
+          if (enemy.changeDirectionTimer <= 0) {
+            enemy.angle = Math.random() * Math.PI * 2;
+            enemy.changeDirectionTimer = Math.floor(Math.random() * 100) + 50;
+          }
+          const prevX = enemy.x;
+          const prevY = enemy.y;
+          enemy.x += Math.cos(enemy.angle) * enemy.speed;
+          enemy.y += Math.sin(enemy.angle) * enemy.speed;
+
+          // Bounce off canvas boundaries.
+          if (enemy.x < 0 || enemy.x + enemy.width > canvas.width) {
+            enemy.x = prevX;
+            enemy.angle = Math.PI - enemy.angle;
+          }
+          if (enemy.y < 0 || enemy.y + enemy.height > canvas.height) {
+            enemy.y = prevY;
+            enemy.angle = -enemy.angle;
+          }
+          // Obstacle collision.
+          for (let obs of obstacles) {
+            if (isColliding(enemy, obs)) {
+              enemy.x = prevX;
+              enemy.y = prevY;
+              enemy.angle = Math.random() * Math.PI * 2;
+              break;
+            }
+          }
+        });
+      }
+
+      // --- Drawing ---
+      function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Draw obstacles.
+        ctx.fillStyle = "grey";
+        obstacles.forEach((obs) => {
+          ctx.fillRect(obs.x, obs.y, obs.width, obs.height);
+        });
+
+        // Draw door.
+        ctx.fillStyle = door.color;
+        ctx.fillRect(door.x, door.y, door.width, door.height);
+        ctx.fillStyle = "white";
+        ctx.font = "12px sans-serif";
+        if (player.keysCollected < 5) {
+          ctx.fillText("LOCKED", door.x - 10, door.y + door.height / 2);
+        } else {
+          ctx.fillText("OPEN", door.x - 5, door.y + door.height / 2);
+        }
+
+        // Draw dropped keys.
+        keys.forEach((key) => {
+          ctx.fillStyle = key.color;
+          ctx.fillRect(key.x, key.y, key.width, key.height);
+        });
+
+        // Draw enemies.
+        enemies.forEach((enemy) => {
+          ctx.fillStyle = enemy.color;
+          ctx.fillRect(enemy.x, enemy.y, enemy.width, enemy.height);
+        });
+
+        // Draw the player.
+        ctx.fillStyle = player.color;
+        ctx.fillRect(player.x, player.y, player.width, player.height);
+
+        // Draw status: keys collected and episode info.
+        ctx.fillStyle = "white";
+        ctx.font = "16px sans-serif";
+        ctx.fillText("Keys: " + player.keysCollected, 10, 20);
+        ctx.fillText("Episode: " + episodeCount, 10, 40);
+      }
+
+      // --- Episode Reset ---
+      function resetGame() {
+        // Reset player.
+        player.x = 50;
+        player.y = 50;
+        player.keysCollected = 0;
+        // Reset enemies and keys.
+        createEnemies();
+        keys.length = 0;
+        // Reset flags and step count.
+        gameOver = false;
+        win = false;
+        stepsCount = 0;
+        // Set current state.
+        currentState = getState();
+        episodeCount++;
+        // Decay exploration rate slowly.
+        epsilon = Math.max(0.01, epsilon * 0.99);
+      }
+
+      // --- RL Step ---
+      let currentState = getState();
+      function rlStep() {
+        const action = chooseAction(currentState);
+        const { newState, reward } = step(action);
+        updateQ(currentState, action, reward, newState);
+        currentState = newState;
+      }
+
+      // --- Main Game Loop ---
+      function gameLoop() {
+        if (gameOver || stepsCount > maxSteps) {
+          resetGame();
+        }
+        stepsCount++;
+
+        // RL agent takes a step.
+        rlStep();
+        // Update enemy movements.
+        updateEnemies();
+        // Render the scene.
+        draw();
+        requestAnimationFrame(gameLoop);
+      }
+
+      // Start the training loop.
+      gameLoop();
+    </script>
+  </body>
+</html>
+

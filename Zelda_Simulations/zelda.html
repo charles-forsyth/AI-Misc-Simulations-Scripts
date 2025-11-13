@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>Self-Playing Zelda Dungeon</title>
+  <style>
+    /*
+      This expanded version introduces a dungeon with multiple rooms.
+      Link will proceed through rooms, defeating enemies, searching for clues.
+      Once cleared, he'll proceed to the door, eventually reaching a final boss room.
+      There's a tavern (start) room plus other rooms in between.
+
+      Very simplified example:
+      - A small array of rooms (0 = Tavern, 1..n-2 = random rooms, n-1 = Boss).
+      - Each room has enemies, a name, possibly items/doors, maybe a boss field.
+      - Once the boss is defeated in the last room, Link “wins” and the dungeon resets.
+    */
+
+    body {
+      margin: 0;
+      padding: 0;
+      background: #202020;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-family: sans-serif;
+      color: white;
+    }
+
+    #gameContainer {
+      display: flex;
+      flex-direction: row;
+      gap: 1rem;
+      margin-top: 1rem;
+    }
+
+    .sidebar {
+      width: 200px;
+      background: rgba(0,0,0,0.2);
+      padding: 1rem;
+      border: 2px solid #aaa;
+      border-radius: 8px;
+      box-shadow: 0 0 10px #000;
+    }
+
+    .sidebar h2 {
+      margin-bottom: 0.5rem;
+    }
+
+    #log {
+      list-style: none;
+      max-height: 300px;
+      overflow-y: auto;
+      padding-left: 1rem;
+    }
+
+    #gameCanvas {
+      border: 2px solid #fff;
+      box-shadow: 0 0 10px #000;
+      background: #203000; /* dark greenish for the dungeon background */
+    }
+  </style>
+</head>
+<body>
+  <h1>Self-Playing Zelda Dungeon</h1>
+  <div id="gameContainer">
+    <canvas id="gameCanvas" width="640" height="480"></canvas>
+    <div class="sidebar">
+      <h2>Log</h2>
+      <ul id="log"></ul>
+    </div>
+  </div>
+
+<script>
+/**********************************************
+  This code simulates a multi-room dungeon:
+
+  - We have a small map with multiple rooms.
+  - Each room has:
+     1) A random set of enemies.
+     2) Possibly some items/clues.
+     3) Doors leading to other rooms.
+  - Link kills all enemies. If no enemies remain, Link moves to the door
+    that leads him closer to the boss.
+  - The final room has a boss. Defeating it resets the dungeon.
+**********************************************/
+
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const logList = document.getElementById("log");
+
+// Log events in a scrolling list
+function logEvent(msg) {
+  const li = document.createElement("li");
+  li.textContent = msg;
+  logList.prepend(li);
+  while(logList.childElementCount>15) {
+    logList.removeChild(logList.lastChild);
+  }
+}
+
+const W = canvas.width;
+const H = canvas.height;
+
+// Link's data
+let link = {
+  x: 300,
+  y: 220,
+  w: 24,
+  h: 32,
+  speed: 1.2,
+  hp: 6,
+  maxHp: 6,
+  swordCooldown: 0,
+  slashTime: 0,
+  isSlashing: false,
+  score: 0
+};
+
+let dungeon = [];        // The array of rooms
+let currentRoomIndex = 0;
+
+// Create a small set of rooms
+function createDungeon() {
+  // Example: 4 rooms total
+  // Room 0: Tavern, Room 1: Hallway, Room 2: Dark Chamber, Room 3: Boss Lair
+
+  dungeon = [
+    {
+      name: "Tavern",
+      enemies: [],
+      items: [],
+      doors: [ {x:600, y:200, target:1} ],
+      boss: false
+    },
+    {
+      name: "Hallway",
+      enemies: [ spawnEnemy(200,100), spawnEnemy(400,300) ],
+      items: [],
+      doors: [
+        {x:30,  y:200, target:0},
+        {x:600, y:200, target:2}
+      ],
+      boss: false
+    },
+    {
+      name: "Dark Chamber",
+      enemies: [ spawnEnemy(300,200), spawnEnemy(200,250) ],
+      items: [],
+      doors: [
+        {x:30,  y:200, target:1},
+        {x:600, y:200, target:3}
+      ],
+      boss: false
+    },
+    {
+      name: "Boss Lair",
+      enemies: [ spawnBoss(300,200) ],
+      items: [],
+      doors: [
+        {x:30, y:200, target:2}
+      ],
+      boss: true
+    }
+  ];
+}
+
+function spawnEnemy(x,y) {
+  return {
+    x, y,
+    w:24, h:24,
+    hp:2,
+    wanderCD:0,
+    vx:0, vy:0,
+    isBoss:false
+  };
+}
+
+function spawnBoss(x,y) {
+  return {
+    x, y,
+    w:40, h:40,
+    hp:10,
+    wanderCD:0,
+    vx:0, vy:0,
+    isBoss:true
+  };
+}
+
+// Initialize the dungeon, place Link in the first room
+function initDungeon() {
+  createDungeon();
+  currentRoomIndex = 0;
+  link.x = 100;
+  link.y = 220;
+  link.hp = link.maxHp;
+  link.score = 0;
+  logEvent("Link enters the " + dungeon[0].name);
+}
+
+// The main update function
+function updateGame() {
+  if(link.swordCooldown>0) {
+    link.swordCooldown--;
+  }
+  if(link.isSlashing) {
+    link.slashTime--;
+    if(link.slashTime<=0) {
+      link.isSlashing=false;
+    }
+  }
+  let room = dungeon[currentRoomIndex];
+  // gather living enemies
+  let livingEnemies = room.enemies.filter(e=>e.hp>0);
+
+  if(livingEnemies.length>0) {
+    // fight them
+    aiLinkFightRoom(room);
+  } else {
+    // no enemies => go next door
+    aiLinkGotoDoor(room);
+  }
+  // update enemies wander
+  updateEnemies(room);
+  // apply sword hits
+  checkSlashes(room);
+}
+
+// if Link sees an enemy, approach it. If close, slash.
+function aiLinkFightRoom(room) {
+  let nearest = null;
+  let best = 999999;
+  for(let e of room.enemies) {
+    if(e.hp>0) {
+      let dist = distance(link.x, link.y, e.x, e.y);
+      if(dist<best) {
+        best=dist;
+        nearest=e;
+      }
+    }
+  }
+  if(!nearest) return;
+  if(best<30 && link.swordCooldown<=0) {
+    linkSlash(room);
+  } else {
+    moveTowards(link, nearest.x, nearest.y, link.speed);
+  }
+}
+
+// if no enemies remain, Link tries to exit via first door
+function aiLinkGotoDoor(room) {
+  if(room.boss) {
+    // if boss was here, we've presumably beaten the dungeon
+    logEvent("Link has defeated the boss and clears the dungeon!");
+    initDungeon();
+    return;
+  }
+  if(room.doors.length>0) {
+    let d = room.doors[0]; // pick door #0 for simplicity
+    let dist = distance(link.x, link.y, d.x, d.y);
+    if(dist<20) {
+      // move to next room
+      currentRoomIndex = d.target;
+      // shift Link a bit inside that door
+      link.x = (d.x<100) ? (d.x+50) : (d.x-50);
+      logEvent("Link enters " + dungeon[currentRoomIndex].name);
+    } else {
+      moveTowards(link, d.x, d.y, link.speed);
+    }
+  } else {
+    logEvent("Stuck, nowhere to go...");
+  }
+}
+
+function updateEnemies(room) {
+  for(let e of room.enemies) {
+    if(e.hp<=0) continue;
+    e.wanderCD--;
+    if(e.wanderCD<0) {
+      e.vx = (Math.random()-0.5)*2;
+      e.vy = (Math.random()-0.5)*2;
+      e.wanderCD=60+Math.random()*120;
+    }
+    let speed = e.isBoss?1:0.5;
+    e.x += e.vx*speed;
+    e.y += e.vy*speed;
+  }
+}
+
+// if Link is slashing, see if enemies in range
+function checkSlashes(room) {
+  if(!link.isSlashing) return;
+  for(let e of room.enemies) {
+    if(e.hp>0) {
+      let dist = distance(link.x, link.y, e.x, e.y);
+      if(dist<40) {
+        e.hp--;
+        if(e.hp<=0) {
+          e.y=-9999;
+          link.score += e.isBoss?500:50;
+          logEvent(e.isBoss?"Boss is defeated!":"An enemy was slain!");
+        }
+      }
+    }
+  }
+}
+
+function linkSlash(room) {
+  link.isSlashing=true;
+  link.slashTime=20;
+  link.swordCooldown=60;
+  logEvent("Link slashes!");
+}
+
+function distance(ax,ay,bx,by) {
+  let dx=ax-bx, dy=ay-by;
+  return Math.hypot(dx,dy);
+}
+
+function moveTowards(obj, tx, ty, spd) {
+  let dx = tx-obj.x;
+  let dy = ty-obj.y;
+  let dd = Math.hypot(dx,dy);
+  if(dd<1) return;
+  dx/=dd; dy/=dd;
+  obj.x += dx*spd;
+  obj.y += dy*spd;
+  // clamp to boundaries
+  if(obj.x<0) obj.x=0;
+  if(obj.y<0) obj.y=0;
+  if(obj.x+obj.w>W) obj.x=W-obj.w;
+  if(obj.y+obj.h>H) obj.y=H-obj.h;
+}
+
+// Rendering
+function draw() {
+  ctx.clearRect(0,0,W,H);
+  // background
+  ctx.fillStyle="#203000";
+  ctx.fillRect(0,0,W,H);
+  // current room
+  let room = dungeon[currentRoomIndex];
+  ctx.fillStyle="#fff";
+  ctx.font="16px sans-serif";
+  ctx.fillText(room.name,10,20);
+  ctx.fillText("Score: "+Math.floor(link.score),10,40);
+
+  // draw doors
+  ctx.fillStyle="#888";
+  for(let d of room.doors) {
+    ctx.fillRect(d.x-10,d.y-10,20,20);
+  }
+
+  // draw enemies
+  ctx.fillStyle="#a00000";
+  for(let e of room.enemies) {
+    if(e.hp>0) {
+      ctx.fillRect(e.x,e.y,e.w,e.h);
+    }
+  }
+
+  // draw Link
+  if(link.isSlashing) {
+    ctx.fillStyle="#ff0";
+  } else {
+    ctx.fillStyle="#0f0";
+  }
+  ctx.fillRect(link.x, link.y, link.w, link.h);
+}
+
+function gameLoop(timestamp) {
+  updateGame();
+  draw();
+  requestAnimationFrame(gameLoop);
+}
+
+// Start
+initDungeon();
+requestAnimationFrame(gameLoop);
+</script>
+</body>
+</html>
+

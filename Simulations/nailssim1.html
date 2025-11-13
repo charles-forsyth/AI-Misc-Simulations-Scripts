@@ -1,0 +1,8 @@
+// Inside loadHandModel function:
+if (handModelURL) { // Or check handModelBase64 first if you want to prioritize it
+    loader.load(handModelURL, (gltf) => { /* ... same success callback ... */ });
+} else if (handModelBase64) { // if URL fails or not provided, try base64
+    loader.parse( ... );
+} else {
+    // ... fallback to placeholder ...
+}

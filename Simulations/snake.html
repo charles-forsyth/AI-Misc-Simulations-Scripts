@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>Two Snake Competition (Loop Detection)</title>
+  <style>
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      margin: 0;
+      background-color: #f0f0f0;
+    }
+    canvas {
+      border: 2px solid #444;
+      background-color: #ddd;
+    }
+    .score {
+      font-family: Arial, sans-serif;
+      margin: 1rem;
+      font-size: 1.2rem;
+    }
+  </style>
+</head>
+<body>
+  <h1>Two Snake Competition (Loop Detection)</h1>
+  <canvas id="gameCanvas" width="400" height="400"></canvas>
+  <div class="score" id="scoreDisplay">Green: 0 &nbsp;&nbsp; Blue: 0</div>
+
+  <script>
+    // Canvas dimensions and tile size
+    const tileSize = 20;
+    const width = 400;
+    const height = 400;
+
+    // Game speed (ms between game loop updates)
+    const delay = 100;
+
+    // Obstacle spawn interval (ms)
+    const obstacleInterval =  5000; // 10 seconds
+
+    // Berry spawn interval (ms)
+    const berryInterval = 8000; // 8 seconds
+
+    // Opposite direction map
+    const opposite = {
+      Up: "Down",
+      Down: "Up",
+      Left: "Right",
+      Right: "Left"
+    };
+
+    // Snakes
+    let snake1 = {
+      body: [[100, 200]], // list of [x, y]
+      direction: "Right",
+      length: 5,
+      score: 0,
+      color: "green",
+      history: [] // recent head positions
+    };
+    let snake2 = {
+      body: [[300, 200]],
+      direction: "Left",
+      length: 5,
+      score: 0,
+      color: "blue",
+      history: []
+    };
+
+    // Obstacles (list of [x, y])
+    let obstacles = [];
+
+    // Berry (null or [x, y])
+    let berry = null;
+
+    // Last spawn times
+    let lastObstacleSpawnTime = Date.now();
+    let lastBerrySpawnTime = Date.now();
+
+    // Canvas context
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+
+    // Score display
+    const scoreDisplay = document.getElementById("scoreDisplay");
+
+    // --- Utility functions ---
+
+    function getNextCell(head, direction) {
+      let [x, y] = head;
+      switch (direction) {
+        case "Up":
+          y -= tileSize;
+          break;
+        case "Down":
+          y += tileSize;
+          break;
+        case "Left":
+          x -= tileSize;
+          break;
+        case "Right":
+          x += tileSize;
+          break;
+      }
+      return [x, y];
+    }
+
+    function isBlocked(cell, snakeA, snakeB, obs) {
+      const [x, y] = cell;
+      // Out of bounds?
+      if (x < 0 || x >= width || y < 0 || y >= height) {
+        return true;
+      }
+      // Occupied by snake1?
+      if (snakeA.body.some(seg => seg[0] === x && seg[1] === y)) {
+        return true;
+      }
+      // Occupied by snake2?
+      if (snakeB.body.some(seg => seg[0] === x && seg[1] === y)) {
+        return true;
+      }
+      // Occupied by obstacle?
+      if (obs.some(o => o[0] === x && o[1] === y)) {
+        return true;
+      }
+      return false;
+    }
+
+    function chooseDirection(snake, berry, snakeA, snakeB, obs) {
+      // AI for snake movement:
+      //  - If berry is present, move toward it.
+      //  - Otherwise, with a small chance, choose random direction.
+      //  - If loop is detected (head in history >= 3 times), force random direction.
+      //  - Avoid immediate reversal and collisions.
+
+      const head = snake.body[0];
+      let desired = snake.direction;
+
+      // Loop detection
+      // how many times does the head appear in history?
+      const headCount = snake.history.filter(
+        pos => pos[0] === head[0] && pos[1] === head[1]
+      ).length;
+
+      if (headCount >= 3) {
+        let possibleDirs = ["Up", "Down", "Left", "Right"];
+        possibleDirs = possibleDirs.filter(
+          d => d !== snake.direction && d !== opposite[snake.direction]
+        );
+        if (possibleDirs.length > 0) {
+          desired = possibleDirs[Math.floor(Math.random() * possibleDirs.length)];
+          return desired;
+        }
+      }
+
+      // Normal AI
+      if (berry) {
+        // Move toward the berry
+        const dx = berry[0] - head[0];
+        const dy = berry[1] - head[1];
+        if (Math.abs(dx) > Math.abs(dy)) {
+          desired = dx > 0 ? "Right" : "Left";
+        } else {
+          desired = dy > 0 ? "Down" : "Up";
+        }
+      } else {
+        // 10% chance random
+        if (Math.random() < 0.1) {
+          const directions = ["Up", "Down", "Left", "Right"];
+          desired = directions[Math.floor(Math.random() * directions.length)];
+        }
+      }
+
+      // Prevent direct reversal
+      if (desired === opposite[snake.direction]) {
+        desired = snake.direction;
+      }
+
+      // If next cell is blocked, try alternative directions
+      const nextCell = getNextCell(head, desired);
+      if (isBlocked(nextCell, snakeA, snakeB, obs)) {
+        const directions = ["Up", "Down", "Left", "Right"];
+        for (let d of directions) {
+          if (d === opposite[snake.direction]) continue;
+          const candidate = getNextCell(head, d);
+          if (!isBlocked(candidate, snakeA, snakeB, obs)) {
+            desired = d;
+            break;
+          }
+        }
+      }
+
+      return desired;
+    }
+
+    function resetSnake(snake) {
+      if (snake.color === "green") {
+        snake.body = [[100, 200]];
+        snake.direction = "Right";
+      } else {
+        snake.body = [[300, 200]];
+        snake.direction = "Left";
+      }
+      snake.length = 5;
+      snake.history = [];
+    }
+
+    function draw() {
+      // clear the canvas
+      ctx.clearRect(0, 0, width, height);
+
+      // obstacles
+      ctx.fillStyle = "purple";
+      for (let obs of obstacles) {
+        ctx.fillRect(obs[0], obs[1], tileSize, tileSize);
+      }
+
+      // berry
+      if (berry) {
+        ctx.fillStyle = "red";
+        ctx.fillRect(berry[0], berry[1], tileSize, tileSize);
+      }
+
+      // snake1
+      ctx.fillStyle = snake1.color;
+      for (let seg of snake1.body) {
+        ctx.fillRect(seg[0], seg[1], tileSize, tileSize);
+      }
+
+      // snake2
+      ctx.fillStyle = snake2.color;
+      for (let seg of snake2.body) {
+        ctx.fillRect(seg[0], seg[1], tileSize, tileSize);
+      }
+
+      // score
+      scoreDisplay.textContent = `Green: ${snake1.score}    Blue: ${snake2.score}`;
+    }
+
+    function gameLoop() {
+      const now = Date.now();
+      // Spawn obstacle
+      if (now - lastObstacleSpawnTime >= obstacleInterval) {
+        const x = Math.floor(Math.random() * (width / tileSize)) * tileSize;
+        const y = Math.floor(Math.random() * (height / tileSize)) * tileSize;
+        // check if free
+        if (
+          !snake1.body.some(seg => seg[0] === x && seg[1] === y) &&
+          !snake2.body.some(seg => seg[0] === x && seg[1] === y) &&
+          !(berry && berry[0] === x && berry[1] === y) &&
+          !obstacles.some(o => o[0] === x && o[1] === y)
+        ) {
+          obstacles.push([x, y]);
+        }
+        lastObstacleSpawnTime = now;
+      }
+
+      // Spawn berry if none
+      if (!berry && now - lastBerrySpawnTime >= berryInterval) {
+        const x = Math.floor(Math.random() * (width / tileSize)) * tileSize;
+        const y = Math.floor(Math.random() * (height / tileSize)) * tileSize;
+        // check if free
+        if (
+          !snake1.body.some(seg => seg[0] === x && seg[1] === y) &&
+          !snake2.body.some(seg => seg[0] === x && seg[1] === y) &&
+          !obstacles.some(o => o[0] === x && o[1] === y)
+        ) {
+          berry = [x, y];
+        }
+        lastBerrySpawnTime = now;
+      }
+
+      // Update each snake
+      for (let snk of [snake1, snake2]) {
+        snk.direction = chooseDirection(snk, berry, snake1, snake2, obstacles);
+        const [headX, headY] = snk.body[0];
+        const [nx, ny] = getNextCell([headX, headY], snk.direction);
+        if (isBlocked([nx, ny], snake1, snake2, obstacles)) {
+          // reset
+          resetSnake(snk);
+        } else {
+          // move
+          snk.body.unshift([nx, ny]);
+          snk.history.push([nx, ny]);
+          if (snk.history.length > 20) {
+            snk.history.shift();
+          }
+          // check berry
+          if (berry && nx === berry[0] && ny === berry[1]) {
+            snk.score++;
+            snk.length++;
+            berry = null;
+          }
+          // maintain length
+          if (snk.body.length > snk.length) {
+            snk.body.pop();
+          }
+        }
+      }
+
+      draw();
+    }
+
+    // Start the game loop
+    setInterval(gameLoop, delay);
+  </script>
+</body>
+</html>

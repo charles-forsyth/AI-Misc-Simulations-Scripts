@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Galaga RL with Q-Learning</title>
+    <style>
+        /* Global resets */
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            min-height: 100vh;
+            background: radial-gradient(circle at 50% 100%, #1B2735 0%, #090A0F 100%);
+            color: #fff;
+            font-family: 'Arial', sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: flex-start;
+        }
+
+        h1 {
+            margin: 20px 0;
+            font-size: 2.5rem;
+            color: #fff;
+            text-shadow: 0 0 10px #0ff, 0 0 20px #0ff;
+        }
+
+        /* Layout container: main content area side by side with scoreboard */
+        .main-content {
+            display: flex;
+            flex-direction: row;
+            gap: 2rem;
+            justify-content: center;
+            align-items: flex-start;
+            width: 90%;
+            max-width: 1200px;
+            margin-bottom: 20px;
+        }
+
+        /* Game area holds the scoreboard, canvas, etc. */
+        .game-area {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        /* Scoreboard on top of the canvas */
+        .scoreboard {
+            display: flex;
+            gap: 1.5rem;
+            margin-bottom: 15px;
+        }
+
+        .score, .health, .level {
+            font-size: 1.5rem;
+            font-weight: bold;
+        }
+        .score {
+            color: #0ff;
+        }
+        .health {
+            color: #f0f;
+        }
+        .level {
+            color: #0f0;
+        }
+
+        /* Canvas styling: glowing neon frame */
+        .canvas-container {
+            position: relative;
+            margin-bottom: 20px;
+            box-shadow: 0 0 20px #0ff;
+            border: 2px solid #0ff;
+        }
+        canvas {
+            display: block;
+            background-color: #000;
+        }
+
+        /* Sidebar for top scores */
+        .sidebar {
+            min-width: 200px;
+            padding: 10px;
+            border: 2px solid #0ff;
+            box-shadow: 0 0 15px #0ff;
+            background: rgba(0, 0, 0, 0.5);
+        }
+        .sidebar h2 {
+            font-size: 1.8rem;
+            margin-bottom: 10px;
+            text-shadow: 0 0 5px #0ff;
+        }
+        .sidebar ol {
+            list-style: decimal;
+            margin-left: 20px;
+        }
+        .sidebar li {
+            margin: 5px 0;
+            font-size: 1.2rem;
+        }
+    </style>
+</head>
+<body>
+    <h1>Galaga RL with Q-Learning</h1>
+    <div class="main-content">
+        <div class="game-area">
+            <div class="scoreboard">
+                <div class="score">Score: <span id="score">0</span></div>
+                <div class="health">Health: <span id="health">3</span></div>
+                <div class="level">Level: <span id="level">1</span></div>
+            </div>
+            <!-- 3:2 ratio means width:height = 2:3, so 600 wide, 900 tall -->
+            <div class="canvas-container">
+                <canvas id="gameCanvas" width="600" height="900"></canvas>
+            </div>
+        </div>
+        <div class="sidebar">
+            <h2>Top Scores</h2>
+            <ol id="topScoresList"></ol>
+        </div>
+    </div>
+
+    <script>
+    // Grab references
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreElement = document.getElementById('score');
+    const levelElement = document.getElementById('level');
+    const healthElement = document.getElementById('health');
+    const topScoresList = document.getElementById('topScoresList');
+
+    // Keep track of top scores in an array
+    let topScores = [];
+
+    // function to update the top scores UI
+    function updateTopScoresUI() {
+        // clear existing list
+        topScoresList.innerHTML = '';
+        // create list items
+        topScores.forEach((score, index) => {
+            const li = document.createElement('li');
+            li.textContent = score;
+            topScoresList.appendChild(li);
+        });
+    }
+
+    // Called after each game ends, before re-start
+    function updateTopScores(finalScore) {
+        // push new score
+        topScores.push(finalScore);
+        // sort descending
+        topScores.sort((a, b) => b - a);
+        // keep only top 10
+        if (topScores.length > 10) {
+            topScores.length = 10;
+        }
+        // update UI
+        updateTopScoresUI();
+    }
+
+    // Game objects
+    const player = {
+        x: canvas.width / 2,
+        y: canvas.height - 80,
+        width: 30,
+        height: 30,
+        speed: 6,
+        score: 0,
+        health: 3,
+        canShoot: true,
+        shootCooldown: 300 // ms cooldown
+    };
+
+    // Track time for each round to add urgency-based scoring
+    let roundStartTime = 0;
+
+    // Arrays to track bullets, enemy bullets, and alien invaders
+    let bullets = [];
+    let enemyBullets = [];
+    let aliens = [];
+
+    // Gameplay parameters
+    let alienSpeed = 1.5;
+    let level = 1;
+    let direction = 1;
+
+    // RL parameters
+    // We define discrete states based on player X pos, threat bullet X, threat bullet Y, etc.
+    const NUM_BUCKETS_X = 6;    // for player's x
+    const NUM_BUCKETS_BX = 6;   // for bullet's x
+    const NUM_BUCKETS_BY = 6;   // for bullet's y
+
+    let epsilon = 0.1;         // exploration rate
+    const epsilonDecay = 0.0001;  // decay per step
+    const minEpsilon = 0.01;
+    const alpha = 0.5;         // learning rate
+    const gamma = 0.95;        // discount factor
+
+    // Q table: we'll store Q[stateKey][action], actions are [0=left, 1=right, 2=shoot, 3=doNothing]
+    // stateKey is a string like "px, bx, by"
+    let Q = {};
+
+    // We'll pick an action once every RL_UPDATE_INTERVAL frames
+    // Because the game might be 60 fps, we can pick a slower update to see results
+    const RL_UPDATE_INTERVAL = 5;
+    let frameCount = 0; // track frames
+
+    // We'll store the last state, last action, last reward to do Q update
+    let lastState = null;
+    let lastAction = null;
+
+    // We'll store total steps to decay epsilon
+    let totalSteps = 0;
+
+    function clamp(val, min, max) {
+      return Math.max(min, Math.min(val, max));
+    }
+
+    // Bucketize a value into discrete bins
+    function bucketize(value, minVal, maxVal, buckets) {
+      const range = maxVal - minVal;
+      const size = range / buckets;
+      let b = Math.floor((value - minVal) / size);
+      if (b < 0) b = 0;
+      if (b >= buckets) b = buckets - 1;
+      return b;
+    }
+
+    // Q-Learning utility functions
+
+    function getStateKey(pxBucket, bxBucket, byBucket) {
+        return `${pxBucket},${bxBucket},${byBucket}`;
+    }
+
+    function getActionsQValues(stateKey) {
+        if (!Q[stateKey]) {
+            // initialize Q for all 4 actions to 0
+            Q[stateKey] = [0, 0, 0, 0];
+        }
+        return Q[stateKey];
+    }
+
+    function chooseAction(stateKey) {
+        const actionsQ = getActionsQValues(stateKey);
+        // epsilon-greedy
+        if (Math.random() < epsilon) {
+            // random action
+            return Math.floor(Math.random() * 4);
+        } else {
+            // choose max Q
+            let maxQ = -Infinity;
+            let bestActions = [];
+            for (let i = 0; i < actionsQ.length; i++) {
+                if (actionsQ[i] > maxQ) {
+                    maxQ = actionsQ[i];
+                    bestActions = [i];
+                } else if (actionsQ[i] === maxQ) {
+                    bestActions.push(i);
+                }
+            }
+            return bestActions[Math.floor(Math.random() * bestActions.length)];
+        }
+    }
+
+    function updateQValue(oldStateKey, action, reward, newStateKey) {
+        const oldQ = getActionsQValues(oldStateKey);
+        const newQ = getActionsQValues(newStateKey);
+
+        const oldValue = oldQ[action];
+        const bestNext = Math.max(...newQ);
+        // Q-learning update
+        const updatedValue = (1 - alpha) * oldValue + alpha * (reward + gamma * bestNext);
+        oldQ[action] = updatedValue;
+    }
+
+    // We'll define a reward function that strongly encourages shooting aliens quickly and avoiding hits:
+    // +2 for each alien killed
+    // -10 for losing 1 health
+    // each frame => -0.005 (to encourage finishing quickly)
+    // then an additional time-based penalty at wave end
+
+    let frameReward = 0; // accumulate in each frame
+
+    function finalizeFrame(oldStateKey, action, newStateKey) {
+        // apply Q update with the accumulated frameReward
+        updateQValue(oldStateKey, action, frameReward, newStateKey);
+        frameReward = 0; // reset for next frame
+    }
+
+    // Reset all state after game ends
+    function resetGameState() {
+        const finalScore = player.score;
+        updateTopScores(finalScore);
+
+        player.x = canvas.width / 2;
+        player.y = canvas.height - 80;
+        player.score = 0;
+        player.health = 3;
+        player.canShoot = true;
+
+        alienSpeed = 1.5;
+        level = 1;
+        direction = 1;
+
+        bullets = [];
+        enemyBullets = [];
+        aliens = [];
+
+        initializeAliens();
+        updateUI();
+
+        // reset RL state
+        lastState = null;
+        lastAction = null;
+        frameReward = 0;
+        roundStartTime = Date.now();
+    }
+
+    // Initialize alien formation
+    function initializeAliens() {
+        aliens = [];
+        const rows = 3 + Math.floor(level / 3);
+        const cols = 6 + Math.floor(level / 2);
+        const startX = 80;
+        const startY = 100;
+
+        for (let row = 0; row < rows; row++) {
+            for (let col = 0; col < cols; col++) {
+                aliens.push({
+                    x: startX + col * 45,
+                    y: startY + row * 50,
+                    width: 30,
+                    height: 30,
+                    diveProgress: 0,
+                    isDiving: false
+                });
+            }
+        }
+    }
+
+    // Update scoreboard elements
+    function updateUI() {
+        scoreElement.textContent = player.score;
+        levelElement.textContent = level;
+        healthElement.textContent = player.health;
+    }
+
+    // handle game over: reset everything
+    function handleGameOver() {
+        resetGameState();
+    }
+
+    // Find the bullet that poses the greatest immediate threat to the player
+    function findThreatBullet() {
+        let minDist = Infinity;
+        let threat = null;
+        for (let b of enemyBullets) {
+            if (b.y < player.y) {
+                const dx = Math.abs(b.x - player.x);
+                const dy = player.y - b.y;
+                // if the bullet is somewhat close horizontally and within 300px vertically
+                if (dx < 40 && dy < 300) {
+                    if (dy < minDist) {
+                        minDist = dy;
+                        threat = b;
+                    }
+                }
+            }
+        }
+        return threat;
+    }
+
+    // We'll define RL-based actions: 0=left, 1=right, 2=shoot, 3=none
+    function doAction(action) {
+        switch (action) {
+            case 0: // move left
+                player.x -= player.speed;
+                break;
+            case 1: // move right
+                player.x += player.speed;
+                break;
+            case 2: // shoot
+                if (player.canShoot) {
+                    bullets.push({
+                        x: player.x,
+                        y: player.y,
+                        width: 6,
+                        height: 10,
+                        speed: 11
+                    });
+                    player.canShoot = false;
+                    setTimeout(() => {
+                        player.canShoot = true;
+                    }, player.shootCooldown);
+                }
+                break;
+            case 3: // do nothing
+                break;
+        }
+        // clamp player x
+        player.x = clamp(player.x, 0, canvas.width - player.width);
+    }
+
+    // Shoot from aliens
+    const enemyShootChance = 0.005; // chance per frame that an alien fires
+    function enemyShoot() {
+        aliens.forEach(alien => {
+            if (!alien.isDiving && Math.random() < enemyShootChance) {
+                enemyBullets.push({
+                    x: alien.x,
+                    y: alien.y + alien.height,
+                    width: 6,
+                    height: 10,
+                    speed: 6
+                });
+            }
+        });
+    }
+
+    // Diving behavior for aliens
+    let lastDiveTime = 0;
+    const diveInterval = 2000; // ms between possible dives
+    function handleDiving() {
+        const now = Date.now();
+        if (now - lastDiveTime > diveInterval) {
+            const candidates = aliens.filter(a => !a.isDiving);
+            if (candidates.length > 0) {
+                const diver = candidates[Math.floor(Math.random() * candidates.length)];
+                diver.isDiving = true;
+                diver.diveProgress = 0;
+                lastDiveTime = now;
+            }
+        }
+
+        aliens.forEach(alien => {
+            if (alien.isDiving) {
+                alien.diveProgress += 0.03;
+                const divePath = Math.sin(alien.diveProgress * Math.PI) * 150;
+                alien.x += (player.x - alien.x) * 0.02;
+                alien.y += divePath * 0.1;
+
+                if (alien.diveProgress >= 2) {
+                    alien.isDiving = false;
+                    alien.y = Math.min(alien.y, canvas.height - 100);
+                }
+            }
+        });
+    }
+
+    // Collision detection
+    function checkCollision(rect1, rect2) {
+        return (
+            rect1.x < rect2.x + rect2.width &&
+            rect1.x + rect1.width > rect2.x &&
+            rect1.y < rect2.y + rect2.height &&
+            rect1.y + rect1.height > rect2.y
+        );
+    }
+
+    // Main game loop
+    function gameLoop() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Draw player
+        ctx.fillStyle = '#0ff';
+        ctx.fillRect(player.x, player.y, player.width, player.height);
+
+        // Process player bullets
+        bullets = bullets.filter(bullet => {
+            bullet.y -= bullet.speed;
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(bullet.x, bullet.y, bullet.width, bullet.height);
+
+            // check collision with aliens
+            const hitAlienIndex = aliens.findIndex(alien => checkCollision(bullet, alien));
+            if (hitAlienIndex > -1) {
+                aliens.splice(hitAlienIndex, 1);
+                player.score += 100;
+                frameReward += 2; // bigger reward for hitting alien
+                updateUI();
+                return false; // remove bullet
+            }
+            return bullet.y + bullet.height >= 0;
+        });
+
+        // Process enemy bullets
+        enemyBullets = enemyBullets.filter(bullet => {
+            bullet.y += bullet.speed;
+            ctx.fillStyle = '#ff0';
+            ctx.fillRect(bullet.x, bullet.y, bullet.width, bullet.height);
+
+            if (checkCollision(bullet, player)) {
+                player.health -= 1;
+                frameReward -= 10; // bigger penalty for getting hit
+                updateUI();
+                return false;
+            }
+            return bullet.y <= canvas.height;
+        });
+
+        // Check if health <= 0 => game over
+        if (player.health <= 0) {
+            handleGameOver();
+            requestAnimationFrame(gameLoop);
+            return;
+        }
+
+        // Level progression
+        if (aliens.length === 0) {
+            // Reward or penalty for time taken in this round
+            const roundTime = (Date.now() - roundStartTime) / 1000; // seconds
+            // Subtract some fraction from the final score as penalty for taking too long
+            const timePenalty = Math.floor(roundTime);
+            player.score -= timePenalty; // bigger penalty for slower finishing
+            // also penalize RL
+            frameReward -= timePenalty * 1.0;
+
+            level++;
+            updateUI();
+            alienSpeed += 0.3 + (level % 4 === 0 ? 0.5 : 0);
+            initializeAliens();
+            roundStartTime = Date.now();
+        }
+
+        // Move aliens
+        let edgeReached = false;
+        const aliensToRemove = [];
+
+        aliens.forEach((alien, index) => {
+            if (!alien.isDiving) {
+                alien.x += alienSpeed * direction;
+            }
+            if (alien.x <= 20 || alien.x + alien.width >= canvas.width - 20) {
+                edgeReached = true;
+            }
+            // If an alien collides with player, penalty
+            if (checkCollision(alien, player)) {
+                player.health -= 1;
+                frameReward -= 10; // collision penalty
+                updateUI();
+                aliensToRemove.push(index);
+            }
+            // If the alien reaches the bottom, remove it and punish with -3 health
+            if (alien.y + alien.height >= canvas.height) {
+                player.health -= 3;
+                frameReward -= 30; // big penalty for letting alien pass
+                updateUI();
+                aliensToRemove.push(index);
+            }
+        });
+
+        for (let i = aliensToRemove.length - 1; i >= 0; i--) {
+            aliens.splice(aliensToRemove[i], 1);
+        }
+
+        // Check again if health <= 0 => game over
+        if (player.health <= 0) {
+            handleGameOver();
+            requestAnimationFrame(gameLoop);
+            return;
+        }
+
+        if (edgeReached) {
+            direction *= -1;
+            aliens.forEach(alien => {
+                if (!alien.isDiving) {
+                    alien.y += 25;
+                }
+            });
+        }
+
+        // Draw aliens
+        ctx.fillStyle = '#f00';
+        aliens.forEach(alien => {
+            ctx.fillRect(alien.x, alien.y, alien.width, alien.height);
+        });
+
+        // Additional behaviors
+        handleDiving();
+        enemyShoot();
+
+        // RL step
+        frameCount++;
+        const bulletThreat = findThreatBullet();
+        // Bucketize state
+        const pxBucket = bucketize(player.x, 0, canvas.width, NUM_BUCKETS_X);
+        let bxBucket = 0;
+        let byBucket = 0;
+        if (bulletThreat) {
+            bxBucket = bucketize(bulletThreat.x, 0, canvas.width, NUM_BUCKETS_BX);
+            byBucket = bucketize(player.y - bulletThreat.y, 0, canvas.height, NUM_BUCKETS_BY);
+        }
+        const currentStateKey = getStateKey(pxBucket, bxBucket, byBucket);
+
+        // choose action if RL_UPDATE_INTERVAL frames have passed
+        let action = 3; // do nothing by default
+        if (frameCount % RL_UPDATE_INTERVAL === 0) {
+            // if we had a previous state/action, finalize the Q update from that
+            if (lastState !== null && lastAction !== null) {
+                finalizeFrame(lastState, lastAction, currentStateKey);
+            }
+
+            action = chooseAction(currentStateKey);
+            doAction(action);
+
+            lastState = currentStateKey;
+            lastAction = action;
+
+            totalSteps++;
+            epsilon = Math.max(minEpsilon, epsilon - epsilonDecay);
+        } else {
+            if (lastAction !== null) {
+                doAction(lastAction);
+            }
+        }
+
+        // every frame add a small negative reward to encourage speed
+        frameReward -= 0.005;
+
+        requestAnimationFrame(gameLoop);
+    }
+
+    // Start
+    resetGameState();
+    gameLoop();
+    </script>
+</body>
+</html>
+

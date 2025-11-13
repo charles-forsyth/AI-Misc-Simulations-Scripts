@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LoRaWAN Sensor Range Visualization</title>
+
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+  />
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+  ></script>
+
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      font-family: sans-serif;
+    }
+    #map {
+      width: 100%;
+      height: 80%;
+    }
+    #controls {
+      width: 100%;
+      height: 20%;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      padding: 10px;
+      box-sizing: border-box;
+      background: #f9f9f9;
+    }
+    .control-row {
+      margin: 5px 0;
+    }
+    label {
+      margin-right: 5px;
+      font-weight: 600;
+    }
+    select, input, button {
+      margin-right: 10px;
+      padding: 5px;
+    }
+    .sensor-list {
+      margin-top: 10px;
+      max-height: 80px;
+      overflow-y: auto;
+      width: 100%;
+      border: 1px solid #ccc;
+      padding: 5px;
+    }
+    .sensor-list h4 {
+      margin: 0;
+    }
+    .sensor-item {
+      display: flex;
+      justify-content: space-between;
+      margin-top: 5px;
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div id="controls">
+    <div class="control-row">
+      <label for="sensorType">Sensor Type:</label>
+      <select id="sensorType">
+        <option value="power">Power Sensor</option>
+        <option value="air">Air Sensor</option>
+        <option value="soil">Soil Sensor</option>
+      </select>
+
+      <label for="environment">Environment:</label>
+      <select id="environment">
+        <option value="urban">Urban</option>
+        <option value="suburban">Suburban</option>
+        <option value="rural">Rural</option>
+        <option value="desert">Desert</option>
+      </select>
+
+      <button id="addSensorBtn">Add Sensor at Map Center</button>
+    </div>
+    <div class="control-row sensor-list" id="sensorList">
+      <h4>Active Sensors:</h4>
+    </div>
+  </div>
+
+  <script>
+    console.assert(typeof L !== 'undefined', 'Leaflet is missing');
+
+    var map = L.map('map').setView([33.975367, -117.328523], 13);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '© OpenStreetMap'
+    }).addTo(map);
+
+    var sensors = [];
+    var baseCoverage = {
+      power: 1000,
+      air: 800,
+      soil: 500
+    };
+    var environmentMultipliers = {
+      urban: 0.7,
+      suburban: 1.0,
+      rural: 1.3,
+      desert: 2.0
+    };
+
+    var sensorTypeEl = document.getElementById('sensorType');
+    var environmentEl = document.getElementById('environment');
+    var addSensorBtn = document.getElementById('addSensorBtn');
+    var sensorListEl = document.getElementById('sensorList');
+
+    console.assert(map instanceof L.Map, 'Map is not an L.Map');
+    console.assert(sensors.length === 0, 'Sensors array is not empty initially');
+
+    function calculateCoverage(type, env) {
+      var base = baseCoverage[type] || 500;
+      var multiplier = environmentMultipliers[env] || 1;
+      return base * multiplier;
+    }
+
+    function addSensor() {
+      var selectedType = sensorTypeEl.value;
+      var selectedEnv = environmentEl.value;
+      var center = map.getCenter();
+      var marker = L.marker(center).addTo(map);
+      marker.bindPopup(selectedType + ' - ' + selectedEnv);
+      var coverageRadius = calculateCoverage(selectedType, selectedEnv);
+      var coverageCircle = L.circle(center, {
+        radius: coverageRadius,
+        color: 'blue',
+        fillColor: 'blue',
+        fillOpacity: 0.2
+      }).addTo(map);
+      var sensorObj = {
+        id: Date.now().toString(),
+        type: selectedType,
+        env: selectedEnv,
+        marker: marker,
+        circle: coverageCircle
+      };
+      sensors.push(sensorObj);
+      updateSensorList();
+    }
+
+    function removeSensor(id) {
+      var sensorIndex = sensors.findIndex(function(s) {
+        return s.id === id;
+      });
+      if (sensorIndex !== -1) {
+        map.removeLayer(sensors[sensorIndex].marker);
+        map.removeLayer(sensors[sensorIndex].circle);
+        sensors.splice(sensorIndex, 1);
+        updateSensorList();
+      }
+    }
+
+    function updateSensorList() {
+      sensorListEl.innerHTML = '<h4>Active Sensors:</h4>';
+      sensors.forEach(function(sensor) {
+        var itemDiv = document.createElement('div');
+        itemDiv.className = 'sensor-item';
+        itemDiv.innerHTML =
+          sensor.type.toUpperCase() +
+          ' - ' + sensor.env.toUpperCase() +
+          '<button onclick="removeSensor(\'' + sensor.id + '\')">Remove</button>';
+        sensorListEl.appendChild(itemDiv);
+      });
+      if (sensors.length === 0) {
+        var noSensorMsg = document.createElement('p');
+        noSensorMsg.textContent = 'No sensors added yet.';
+        sensorListEl.appendChild(noSensorMsg);
+      }
+    }
+
+    addSensorBtn.addEventListener('click', addSensor);
+
+    console.assert(typeof map !== 'undefined' && map !== null, 'Map is not defined');
+  </script>
+</body>
+</html>
+

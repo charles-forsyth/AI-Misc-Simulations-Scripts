@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LoRaWAN Sensor Range Visualization</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 0;
+      padding: 0;
+      background-color: #fff;
+    }
+    header {
+      background-color: #002855;
+      color: #ffcc33;
+      padding: 20px;
+      text-align: center;
+    }
+    nav {
+      background-color: #00457c;
+      display: flex;
+      justify-content: center;
+      padding: 10px 0;
+    }
+    nav a {
+      color: white;
+      margin: 0 15px;
+      text-decoration: none;
+      font-weight: bold;
+    }
+    .container {
+      max-width: 900px;
+      margin: 20px auto;
+      padding: 20px;
+      background: white;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+      border-radius: 10px;
+    }
+    #map {
+      width: 100%;
+      height: 500px;
+    }
+    .sensor-list {
+      margin-top: 10px;
+      max-height: 200px;
+      overflow-y: auto;
+      border: 1px solid #ccc;
+      padding: 10px;
+    }
+    .sensor-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 5px;
+      border-bottom: 1px solid #ddd;
+    }
+    footer {
+      background-color: #002855;
+      color: white;
+      text-align: center;
+      padding: 15px;
+      margin-top: 20px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>UC Riverside LoRaWAN Network</h1>
+    <p>Visualizing Sensor and Gateway Coverage</p>
+  </header>
+  <nav>
+    <a href="#">Home</a>
+    <a href="#">About</a>
+    <a href="#">Sensors</a>
+    <a href="#">Gateways</a>
+    <a href="#">Contact</a>
+  </nav>
+  <div class="container">
+    <h2>LoRaWAN Coverage Map</h2>
+    <div id="map"></div>
+    <label for="environment">Environment:</label>
+    <select id="environment">
+      <option value="urban">Urban</option>
+      <option value="suburban">Suburban</option>
+      <option value="rural">Rural</option>
+      <option value="desert">Desert</option>
+    </select>
+    <button id="addGatewayBtn">Add LoRaWAN Gateway</button>
+    <select id="sensorType">
+      <option value="temperature">Temperature</option>
+      <option value="humidity">Humidity</option>
+      <option value="airQuality">Air Quality</option>
+      <option value="power">Power</option>
+      <option value="chemical">Chemical</option>
+      <option value="earthquake">Earthquake</option>
+      <option value="laserDistance">Laser Distance</option>
+      <option value="sun">Sunlight Sensor</option>
+    </select>
+    <button id="addSensorBtn">Add Sensor</button>
+    <div id="sensorList" class="sensor-list"><h3>Active Sensors</h3></div>
+  </div>
+  <footer>
+    <p>&copy; 2025 University of California, Riverside. All rights reserved.</p>
+  </footer>
+  <script>
+    document.addEventListener('DOMContentLoaded', function() {
+      var map = L.map('map').setView([33.975367, -117.328523], 13);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '© OpenStreetMap'
+      }).addTo(map);
+
+      var sensors = JSON.parse(localStorage.getItem('sensors')) || [];
+      var sensorColors = {
+        temperature: 'red',
+        humidity: 'green',
+        airQuality: 'blue',
+        power: 'orange',
+        chemical: 'purple',
+        earthquake: 'brown',
+        laserDistance: 'cyan',
+        sun: 'yellow'
+      };
+
+      var environmentRadii = {
+        urban: 2000,
+        suburban: 3500,
+        rural: 5000,
+        desert: 7000
+      };
+
+      function addSensor() {
+        var type = document.getElementById('sensorType').value;
+        var env = document.getElementById('environment').value;
+        var center = map.getCenter();
+        var radius = environmentRadii[env];
+        var marker = L.marker(center, { draggable: true }).addTo(map)
+          .bindPopup(`${type.toUpperCase()} - ${env.toUpperCase()}`)
+          .openPopup();
+
+        var coverageCircle = L.circle(center, {
+          radius: radius,
+          color: sensorColors[type],
+          fillOpacity: 0.2
+        }).addTo(map);
+
+        var sensor = { id: Date.now(), type, env, marker, circle: coverageCircle };
+        sensors.push(sensor);
+        updateSensorList();
+        saveSensorsToLocalStorage();
+
+        marker.on('dragend', function(event) {
+          var position = marker.getLatLng();
+          coverageCircle.setLatLng(position);
+          marker.setLatLng(position, { draggable: true });
+          saveSensorsToLocalStorage();
+        });
+      }
+
+      function updateSensorList() {
+        var sensorListEl = document.getElementById('sensorList');
+        sensorListEl.innerHTML = '<h3>Active Sensors</h3>';
+        sensors.forEach((sensor, index) => {
+          var sensorItem = document.createElement('div');
+          sensorItem.className = 'sensor-item';
+          sensorItem.innerHTML = `${sensor.type.toUpperCase()} (${sensor.env.toUpperCase()}) <button onclick="removeSensor(${index})">Remove</button>`;
+          sensorListEl.appendChild(sensorItem);
+        });
+      }
+
+      function removeSensor(index) {
+        map.removeLayer(sensors[index].marker);
+        map.removeLayer(sensors[index].circle);
+        sensors.splice(index, 1);
+        updateSensorList();
+        saveSensorsToLocalStorage();
+      }
+
+      function saveSensorsToLocalStorage() {
+        localStorage.setItem('sensors', JSON.stringify(sensors));
+      }
+
+      document.getElementById('addSensorBtn').addEventListener('click', addSensor);
+
+      // Load sensors from local storage
+      sensors.forEach(sensor => {
+        var latLng = sensor.marker._latlng;
+        sensor.marker = L.marker(latLng, { draggable: true }).addTo(map)
+          .bindPopup(`${sensor.type.toUpperCase()} - ${sensor.env.toUpperCase()}`)
+          .openPopup();
+
+        sensor.circle = L.circle(latLng, {
+          radius: environmentRadii[sensor.env],
+          color: sensorColors[sensor.type],
+          fillOpacity: 0.2
+        }).addTo(map);
+
+        sensor.marker.on('dragend', function(event) {
+          var position = sensor.marker.getLatLng();
+          sensor.circle.setLatLng(position);
+          sensor.marker.setLatLng(position, { draggable: true });
+          saveSensorsToLocalStorage();
+        });
+      });
+
+      updateSensorList();
+    });
+  </script>
+</body>
+</html>
+

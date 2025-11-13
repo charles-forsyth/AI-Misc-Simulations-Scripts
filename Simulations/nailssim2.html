@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Real-time Webcam Nail Simulator</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            font-family: 'Inter', sans-serif;
+            background: linear-gradient(135deg, #1e1e1e 0%, #3c3c3c 100%);
+            color: #f0f0f0;
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+        }
+        #main-container {
+            position: relative;
+            width: 640px; 
+            height: 480px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            border-radius: 12px;
+            overflow: hidden; 
+        }
+        #output_canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+            border-radius: 12px; 
+        }
+        #loading-message {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            font-size: 1.2em;
+            background-color: rgba(0,0,0,0.7);
+            padding: 10px 20px;
+            border-radius: 8px;
+            z-index: 20; 
+        }
+        #ui-panel {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            background-color: rgba(40, 40, 40, 0.9); 
+            padding: 15px;
+            border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            max-height: calc(100% - 40px); 
+            overflow-y: auto;
+            z-index: 10;
+        }
+        .polish-button {
+            padding: 10px 15px;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: 500;
+            transition: all 0.2s ease;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+            background-color: #4f4f4f;
+            color: #e0e0e0;
+        }
+        .polish-button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+            background-color: #5f5f5f;
+        }
+        .polish-button.active {
+            outline: 3px solid #00aaff;
+            box-shadow: 0 0 10px rgba(0,170,255,0.7);
+        }
+        .color-swatch {
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            display: inline-block;
+            margin-right: 8px;
+            border: 1px solid rgba(255,255,255,0.3);
+            vertical-align: middle;
+        }
+        .input_video { display: none; }
+    </style>
+</head>
+<body>
+    <div class="input_video">
+        <video id="webcamFeed" autoplay playsinline></video>
+    </div>
+    <div id="main-container">
+        <canvas id="output_canvas"></canvas>
+        <div id="loading-message">Loading assets and starting webcam...</div>
+    </div>
+    <div id="ui-panel">
+        <h2 class="text-lg font-semibold mb-2 text-gray-200">Select Polish</h2>
+    </div>
+
+    <script type="module"> 
+
+        // --- Global Variables ---
+        let threeScene, threeCamera, threeRenderer, videoTexture;
+        let dynamicNails = []; 
+        const MAX_NAILS = 10; 
+        let currentMaterial = null;
+        const uiPanel = document.getElementById('ui-panel');
+        const polishButtons = [];
+        const loadingMessage = document.getElementById('loading-message');
+
+        const videoElement = document.getElementById('webcamFeed');
+        const canvasElement = document.getElementById('output_canvas');
+        
+        // --- Shader Definitions (Unchanged) ---
+        const commonVertexShader = `
+            varying vec2 vUv;
+            varying vec3 vNormal;
+            varying vec3 vViewDirection;
+            varying vec3 vWorldPosition;
+            void main() {
+                vUv = uv;
+                vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+                vWorldPosition = worldPosition.xyz;
+                vNormal = normalize(normalMatrix * normal);
+                vViewDirection = cameraPosition - worldPosition.xyz;
+                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+        `;
+        const glitterFragmentShader = `
+            uniform vec3 uBaseColor; uniform vec3 uGlitterColor; uniform float uTime; uniform bool uIsRainbowGlitter; 
+            varying vec2 vUv; varying vec3 vNormal; varying vec3 vViewDirection;
+            float random(vec2 st){return fract(sin(dot(st.xy,vec2(12.9898,78.233)))*43758.5453+uTime*0.01);}
+            float noise(vec2 st){vec2 i=floor(st);vec2 f=fract(st);float a=random(i);float b=random(i+vec2(1.0,0.0));float c=random(i+vec2(0.0,1.0));float d=random(i+vec2(1.0,1.0));vec2 u=f*f*(3.0-2.0*f);return mix(a,b,u.x)+(c-a)*u.y*(1.0-u.x)+(d-b)*u.y*u.x;}
+            vec3 hueToRgb(float h){h=fract(h);float r=abs(h*6.0-3.0)-1.0;float g=2.0-abs(h*6.0-2.0);float b=2.0-abs(h*6.0-4.0);return clamp(vec3(r,g,b),0.0,1.0);}
+            void main(){vec3 normal=normalize(vNormal);vec3 viewDir=normalize(vViewDirection);vec3 lightDir=normalize(vec3(0.5,0.5,1.0));float diffuseStrength=max(dot(normal,lightDir),0.0);vec3 diffuseLighting=uBaseColor*diffuseStrength+uBaseColor*0.2;float glitterDensity=0.25;float glitterScale=30.0;vec2 glitterUv=vUv*glitterScale;float speckSeed=random(floor(glitterUv));vec3 finalColor=diffuseLighting;if(speckSeed<glitterDensity){vec3 perturbedNormal=normalize(normal+vec3((noise(glitterUv*0.8+speckSeed*5.)-0.5)*0.5,(noise(glitterUv*0.8+speckSeed*10.)-0.5)*0.5,(noise(glitterUv*0.8+speckSeed*15.)-0.5)*0.5));vec3 halfwayDir=normalize(lightDir+viewDir);float specAngle=max(dot(perturbedNormal,halfwayDir),0.0);float specular=pow(specAngle,40.0+speckSeed*30.0);vec3 speckColor=uGlitterColor;if(uIsRainbowGlitter){float hue=fract(vUv.x*0.4+vUv.y*0.25+uTime*0.07+speckSeed*2.5);speckColor=hueToRgb(hue);}finalColor=mix(finalColor,speckColor*(0.6+specular*1.8),0.85);}float fresnel=pow(1.0-max(0.0,dot(normal,viewDir)),2.0);finalColor=mix(finalColor,uBaseColor*0.1+uGlitterColor*0.05,fresnel*0.2);gl_FragColor=vec4(finalColor,1.0);}
+        `;
+        const holographicFragmentShader = `
+            uniform vec3 uColor1;uniform vec3 uColor2;uniform vec3 uColor3;uniform float uTime;
+            varying vec3 vNormal;varying vec3 vViewDirection;varying vec2 vUv;
+            vec3 rainbow(float t){float r=sin(t*6.28318+0.0)*0.5+0.5;float g=sin(t*6.28318+2.09439)*0.5+0.5;float b=sin(t*6.28318+4.18879)*0.5+0.5;return vec3(r,g,b);}
+            void main(){vec3 normal=normalize(vNormal);vec3 viewDir=normalize(vViewDirection);float fresnel=pow(1.0-max(0.0,dot(normal,viewDir)),3.0);fresnel=smoothstep(0.0,1.0,fresnel);float angleFactor=dot(normal,viewDir)*0.5+0.5;float pattern=sin((vUv.x*vUv.y+angleFactor)*20.0+uTime*0.5);pattern=fract(pattern*5.0);vec3 baseHolo=mix(uColor1,uColor2,smoothstep(0.0,1.0,angleFactor+pattern*0.1));baseHolo=mix(baseHolo,uColor3,smoothstep(0.0,1.0,angleFactor-pattern*0.1+0.2*sin(uTime)));vec3 shiftingColor=rainbow(angleFactor*0.5+uTime*0.1+pattern*0.05);vec3 finalColor=mix(baseHolo,shiftingColor,fresnel*0.7+0.1);finalColor=mix(finalColor,vec3(1.0),fresnel*pow(max(0.0,dot(normal,normalize(vec3(0.5,0.5,1.0)+viewDir))),30.0)*0.5);gl_FragColor=vec4(finalColor,1.0);}
+        `;
+
+        // --- Material Definitions (Unchanged) ---
+        const materials = {
+            "Red Glossy":{type:"standard",config:{color:0xff0000,roughness:0.2,metalness:0.1},swatchColor:"#ff0000"},
+            "Blue Glossy":{type:"standard",config:{color:0x0000ff,roughness:0.2,metalness:0.1},swatchColor:"#0000ff"},
+            "Pink Glossy":{type:"standard",config:{color:0xff69b4,roughness:0.2,metalness:0.1},swatchColor:"#ff69b4"},
+            "Black Glossy":{type:"standard",config:{color:0x111111,roughness:0.1,metalness:0.0},swatchColor:"#111111"},
+            "Silver Glitter":{type:"shader",vertexShader:commonVertexShader,fragmentShader:glitterFragmentShader,uniforms:{uBaseColor:{value:new THREE.Color(0x707070)},uGlitterColor:{value:new THREE.Color(0xffffff)},uTime:{value:0.0},uIsRainbowGlitter:{value:false}},swatchStyle:"background:conic-gradient(from 90deg at 50% 50%, #c0c0c0, #ffffff, #a0a0a0, #ffffff, #c0c0c0);"},
+            "Gold Glitter":{type:"shader",vertexShader:commonVertexShader,fragmentShader:glitterFragmentShader,uniforms:{uBaseColor:{value:new THREE.Color(0xB8860B)},uGlitterColor:{value:new THREE.Color(0xFFD700)},uTime:{value:0.0},uIsRainbowGlitter:{value:false}},swatchStyle:"background:conic-gradient(from 90deg at 50% 50%, #DAA520, #FFFACD, #B8860B, #FFFACD, #DAA520);"},
+            "Rainbow Glitter":{type:"shader",vertexShader:commonVertexShader,fragmentShader:glitterFragmentShader,uniforms:{uBaseColor:{value:new THREE.Color(0x333333)},uGlitterColor:{value:new THREE.Color(0xffffff)},uTime:{value:0.0},uIsRainbowGlitter:{value:true}},swatchStyle:"background:conic-gradient(red, yellow, lime, aqua, blue, magenta, red);"},
+            "Holographic":{type:"shader",vertexShader:commonVertexShader,fragmentShader:holographicFragmentShader,uniforms:{uColor1:{value:new THREE.Color(0xff00ff)},uColor2:{value:new THREE.Color(0x00ffff)},uColor3:{value:new THREE.Color(0x88ff88)},uTime:{value:0.0}},swatchStyle:"background:linear-gradient(45deg, #ff00ff, #00ffff, #ffff00, #ff00ff);"}
+        };
+        
+        // --- Fingernail Shape Definition ---
+        function createFingernailShape(width = 10, length = 15, borderRadius = 4) {
+            const shape = new THREE.Shape();
+            const hw = width / 2; // half width
+
+            shape.moveTo(-hw, 0); // Bottom-left
+            shape.lineTo(-hw, length - borderRadius); // Left edge up to start of curve
+            shape.quadraticCurveTo(-hw, length, -hw + borderRadius, length); // Top-left curve
+            shape.lineTo(hw - borderRadius, length); // Top edge
+            shape.quadraticCurveTo(hw, length, hw, length - borderRadius); // Top-right curve
+            shape.lineTo(hw, 0); // Right edge
+            // Optional: Add a curve at the base (cuticle area)
+            // shape.quadraticCurveTo(hw / 2, -borderRadius /2, 0, -borderRadius); 
+            // shape.quadraticCurveTo(-hw / 2, -borderRadius/2, -hw, 0);
+            shape.lineTo(-hw,0); // Close shape at bottom-left (straight base for now)
+            return shape;
+        }
+        const nailShape = createFingernailShape(12, 18, 5); // Default nail shape params
+        const nailGeometry = new THREE.ShapeGeometry(nailShape);
+        // Center the geometry so rotation and scaling are around the nail's center
+        nailGeometry.center();
+
+
+        // --- Three.js Setup ---
+        function initThreeJS() {
+            canvasElement.width = 640;
+            canvasElement.height = 480;
+
+            threeScene = new THREE.Scene();
+            
+            threeCamera = new THREE.OrthographicCamera(
+                -canvasElement.width / 2, canvasElement.width / 2,
+                canvasElement.height / 2, -canvasElement.height / 2,
+                1, 1000
+            );
+            threeCamera.position.z = 500;
+
+            threeRenderer = new THREE.WebGLRenderer({ 
+                canvas: canvasElement, 
+                antialias: true, 
+                alpha: true,
+                powerPreference: "default"
+            });
+            threeRenderer.setSize(canvasElement.width, canvasElement.height);
+            threeRenderer.setPixelRatio(window.devicePixelRatio);
+
+            videoTexture = new THREE.VideoTexture(videoElement);
+            videoTexture.minFilter = THREE.LinearFilter;
+            videoTexture.magFilter = THREE.LinearFilter;
+            threeScene.background = videoTexture;
+            
+            // Create nail objects using the new ShapeGeometry
+            for (let i = 0; i < MAX_NAILS; i++) {
+                // Initial material can be basic, will be replaced
+                const nailMesh = new THREE.Mesh(nailGeometry, new THREE.MeshBasicMaterial({color: 0xff0000, transparent: true, opacity: 0.7, side: THREE.DoubleSide}));
+                nailMesh.visible = false; 
+                // Default orientation will be handled by rotation logic later
+                threeScene.add(nailMesh);
+                dynamicNails.push(nailMesh);
+            }
+            if(loadingMessage) loadingMessage.style.display = 'none';
+        }
+
+        // --- UI Creation (Unchanged) ---
+        function createUI() {
+            for (const name in materials) {
+                const materialInfo = materials[name];
+                const button = document.createElement('button');
+                button.classList.add('polish-button', 'flex', 'items-center', 'w-full', 'text-left', 'text-sm');
+                const swatch = document.createElement('span');
+                swatch.classList.add('color-swatch');
+                if (materialInfo.swatchColor) swatch.style.backgroundColor = materialInfo.swatchColor;
+                else if (materialInfo.swatchStyle) swatch.style.cssText += materialInfo.swatchStyle;
+                else swatch.style.backgroundColor = '#888';
+                button.appendChild(swatch);
+                button.appendChild(document.createTextNode(name));
+                button.addEventListener('click', () => selectMaterial(name, button));
+                uiPanel.appendChild(button);
+                polishButtons.push(button);
+            }
+            if (Object.keys(materials).length > 0) {
+                const firstMaterialName = Object.keys(materials)[0];
+                if (polishButtons.length > 0) { 
+                   selectMaterial(firstMaterialName, polishButtons[0]);
+                } else {
+                    selectMaterial(firstMaterialName, null);
+                }
+            }
+        }
+        
+        // --- Material Selection (Unchanged, but its usage in onHandResults is key) ---
+        function selectMaterial(name, buttonElement) {
+            const materialInfo = materials[name];
+            if (materialInfo.type === "standard") {
+                currentMaterial = new THREE.MeshStandardMaterial(materialInfo.config);
+            } else if (materialInfo.type === "shader") {
+                const clonedUniforms = THREE.UniformsUtils.clone(materialInfo.uniforms);
+                currentMaterial = new THREE.ShaderMaterial({
+                    vertexShader: materialInfo.vertexShader,
+                    fragmentShader: materialInfo.fragmentShader,
+                    uniforms: clonedUniforms,
+                    transparent: true, // Ensure shaders can be transparent if needed
+                    side: THREE.DoubleSide // Good for flat shapes if back is visible
+                });
+            }
+            // Add a name to the material for easier debugging and comparison
+            if(currentMaterial) currentMaterial.name = name; 
+
+            polishButtons.forEach(btn => btn.classList.remove('active', 'ring-2', 'ring-blue-500'));
+            if (buttonElement) buttonElement.classList.add('active', 'ring-2', 'ring-blue-500');
+        }
+
+        // --- MediaPipe Hands (Unchanged) ---
+        const hands = new Hands({locateFile: (file) => {
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+        }});
+        hands.setOptions({
+            maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5
+        });
+        hands.onResults(onHandResults);
+
+        // --- Main Logic: Hand Results Processing ---
+        function onHandResults(results) {
+            // console.log(results); 
+
+            dynamicNails.forEach(nail => nail.visible = false);
+            let nailIdx = 0;
+
+            if (results.multiHandLandmarks && currentMaterial) {
+                for (const landmarks of results.multiHandLandmarks) {
+                    const FINGERTIP_INDICES = [ 4, 8, 12, 16, 20 ]; // THUMB_TIP to PINKY_TIP
+
+                    for (const tipIndex of FINGERTIP_INDICES) {
+                        if (nailIdx >= MAX_NAILS) break;
+
+                        const landmarkTip = landmarks[tipIndex];
+                        // Also get the knuckle landmark for orientation and sizing
+                        const knuckleIndex = tipIndex - 2; // e.g., For tip 8 (INDEX_TIP), use 6 (INDEX_DIP)
+                        const landmarkKnuckle = (knuckleIndex >=0 && landmarks[knuckleIndex]) ? landmarks[knuckleIndex] : null;
+
+                        if (landmarkTip) {
+                            const nail = dynamicNails[nailIdx++];
+                            
+                            // Position the nail at the fingertip
+                            const x = (landmarkTip.x * canvasElement.width) - (canvasElement.width / 2);
+                            const y = -(landmarkTip.y * canvasElement.height) + (canvasElement.height / 2); 
+                            nail.position.set(x, y, 1); // z=1 to be in front of video background
+                           
+                            // Orientation and Sizing
+                            if (landmarkKnuckle) {
+                                const p1x = landmarkKnuckle.x * canvasElement.width;
+                                const p1y = landmarkKnuckle.y * canvasElement.height;
+                                const p2x = landmarkTip.x * canvasElement.width;
+                                const p2y = landmarkTip.y * canvasElement.height;
+
+                                const dx = p2x - p1x; 
+                                const dy = p2y - p1y; 
+                                let angle = Math.atan2(dy, dx); 
+                                // The ShapeGeometry is centered, so rotation is around its middle.
+                                // The shape is defined "upright" (length along its local Y).
+                                // We want to align its length with the finger segment.
+                                nail.rotation.z = angle - Math.PI / 2; 
+
+                                // Dynamic Scaling (Basic)
+                                const segmentLength = Math.sqrt(dx*dx + dy*dy);
+                                const baseNailLength = 18; // From createFingernailShape's default length
+                                const scaleFactor = segmentLength / baseNailLength; // How much longer/shorter is this finger segment
+                                
+                                // Apply a moderated scale to avoid extreme sizes.
+                                // You might want different scales for width and length.
+                                // For ShapeGeometry, scale.y affects its defined "length".
+                                nail.scale.set(Math.min(1.5, Math.max(0.7, scaleFactor * 0.8)), Math.min(1.8, Math.max(0.6, scaleFactor * 1.1)), 1);
+
+
+                            } else {
+                                nail.rotation.z = 0; // Default rotation if knuckle not found (less ideal)
+                                nail.scale.set(1,1,1); // Default scale
+                            }
+
+                            // Refined Material Application:
+                            // Always clone shader materials to ensure unique uniforms (e.g., uTime).
+                            // Clone standard materials only if the type changes to avoid unnecessary clones.
+                            let needsNewMaterialInstance = !nail.material || nail.material.name !== currentMaterial.name;
+                            
+                            if (currentMaterial.isShaderMaterial) {
+                                // For shaders, always use a fresh clone if the nail doesn't have this exact shader type yet,
+                                // or if its existing material isn't a shader.
+                                if (needsNewMaterialInstance || !nail.material.isShaderMaterial) {
+                                    nail.material = currentMaterial.clone();
+                                    nail.material.uniforms = THREE.UniformsUtils.clone(currentMaterial.uniforms);
+                                    nail.material.name = currentMaterial.name; // Store name for comparison
+                                }
+                            } else { // StandardMaterial
+                                if (needsNewMaterialInstance) {
+                                    nail.material = currentMaterial.clone();
+                                    nail.material.name = currentMaterial.name;
+                                }
+                            }
+                            
+                            // Update time uniform for the specific nail's shader material instance
+                            if (nail.material.isShaderMaterial && nail.material.uniforms.uTime) {
+                                nail.material.uniforms.uTime.value = clock.getElapsedTime();
+                            }
+                            // Ensure all uniforms are correctly set if the material was just assigned
+                            if (needsNewMaterialInstance && nail.material.isShaderMaterial) {
+                                // For example, uIsRainbowGlitter might need to be explicitly set from currentMaterial's definition
+                                if (currentMaterial.uniforms.uIsRainbowGlitter !== undefined) {
+                                     nail.material.uniforms.uIsRainbowGlitter.value = currentMaterial.uniforms.uIsRainbowGlitter.value;
+                                }
+                            }
+
+                            nail.visible = true;
+                        }
+                    }
+                }
+            }
+            // Update time for the main currentMaterial template (used for cloning next frame)
+            if (currentMaterial && currentMaterial.isShaderMaterial && currentMaterial.uniforms.uTime) {
+                currentMaterial.uniforms.uTime.value = clock.getElapsedTime();
+            }
+        }
+
+        // --- Camera Setup (Unchanged) ---
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                if (videoElement.readyState >= videoElement.HAVE_CURRENT_DATA) { 
+                   await hands.send({image: videoElement});
+                }
+            },
+            width: 640,
+            height: 480
+        });
+        
+        // --- Animation Loop (Unchanged) ---
+        const clock = new THREE.Clock();
+        function animate() {
+            requestAnimationFrame(animate);
+            if (videoTexture && videoElement.readyState >= videoElement.HAVE_ENOUGH_DATA) { 
+                videoTexture.needsUpdate = true; 
+            }
+            if (threeRenderer && threeScene && threeCamera) {
+                 threeRenderer.render(threeScene, threeCamera);
+            }
+        }
+        
+        // --- Start everything (Unchanged) ---
+        async function start() {
+            createUI();
+            initThreeJS(); 
+            try {
+                await camera.start();
+                if(loadingMessage) loadingMessage.textContent = 'Webcam started. Show your hand!';
+                setTimeout(() => { if(loadingMessage && loadingMessage.style.display !== 'none') loadingMessage.style.display = 'none'; }, 2500);
+            } catch (err) {
+                console.error("Error starting camera:", err);
+                if(loadingMessage) loadingMessage.textContent = 'Error starting webcam. Check permissions & console.';
+            }
+            animate();
+        }
+
+        start();
+
+    </script>
+</body>
+</html>
+

@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Spy Hunter - AI Enhanced (Chasing + Ramming Downwards)</title>
+    <style>
+        /*
+        -------------------------------------
+        Genre & Perspective:
+        -------------------------------------
+        Spy Hunter is a classic arcade vehicular combat game from 1983.
+        This top-down version includes:
+         - The G-6155 Interceptor car
+         - All-directional AI movement (simplified)
+         - Road scrolling downward to simulate forward motion.
+
+        -------------------------------------
+        Gameplay Mechanics:
+        -------------------------------------
+        - Movement & Controls:
+          The car moves automatically forward in the original, but here is AI-driven.
+          We allow 4-direction movement with a scrolling background.
+
+        - Weapons & Power-Ups:
+          1) Default: Front-mounted machine guns.
+          2) Collectible Trailers (missile launcher, oil slick, smoke screen) that grant abilities.
+
+        -------------------------------------
+        Enemies & Challenges:
+        -------------------------------------
+         - Vehicles spawn from bottom, traveling upward, attempt to ram or shoot.
+         - Helicopter boss can appear, dropping bombs.
+         - Environmental hazards.
+
+        -------------------------------------
+        Visual & Audio Style:
+        -------------------------------------
+        - Pixel-art aesthetics (simulated with rectangles)
+        - Top-down view, moody palette.
+        - Iconic Peter Gunn theme reference.
+
+        -------------------------------------
+        Player Progression & Difficulty:
+        -------------------------------------
+        - The game speeds up, more enemies spawn.
+        - Collect power-ups to survive.
+        - Lives system & scoreboard for bragging rights.
+        -------------------------------------
+        */
+
+        /* Basic styling for the canvas and scoreboard. */
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            background: linear-gradient(180deg, #222, #555);
+            font-family: Arial, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            color: #fff;
+        }
+        h1 {
+            margin: 1rem;
+            text-shadow: 1px 1px 2px #000;
+        }
+        .gameArea {
+            display: flex;
+            flex-direction: row;
+            gap: 1rem;
+        }
+        .canvas-container {
+            position: relative;
+            border: 2px solid #fff;
+            box-shadow: 0 0 10px #000;
+        }
+        #gameCanvas {
+            background: #222;
+            display: block;
+        }
+        .scoreboard {
+            min-width: 200px;
+            padding: 1rem;
+            background: rgba(0,0,0,0.3);
+            border: 2px solid #fff;
+            box-shadow: 0 0 10px #000;
+        }
+        .scoreboard h2 {
+            margin-bottom: 0.5rem;
+        }
+        .scoreboard ul {
+            list-style: none;
+            margin-top: 0.5rem;
+        }
+        .scoreboard li {
+            margin-bottom: 0.3rem;
+        }
+        .events {
+            margin-top: 1rem;
+            max-height: 200px;
+            overflow-y: auto;
+            border-top: 1px solid #888;
+            padding-top: 1rem;
+        }
+        .events h2 {
+            margin-bottom: 0.5rem;
+        }
+        .events ul {
+            list-style: disc;
+            padding-left: 1.5rem;
+        }
+    </style>
+</head>
+<body>
+    <h1>Spy Hunter - AI Enhanced (Chase & Ram from Below)</h1>
+    <div class="gameArea">
+        <div class="canvas-container">
+            <canvas id="gameCanvas" width="400" height="800"></canvas>
+        </div>
+        <div class="scoreboard">
+            <h2>Score</h2>
+            <p id="score">0</p>
+            <h2>Lives</h2>
+            <p id="lives">3</p>
+            <h2>Power-Up</h2>
+            <p id="powerUp">None</p>
+            <h2>Top Scores</h2>
+            <ul id="topScores"></ul>
+
+            <div class="events">
+                <h2>Events</h2>
+                <ul id="eventsLog"></ul>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    /*
+      Now the AI will also chase enemies below the player (y > player.y)
+      specifically for ramming off the road. The logic in playerAi is updated
+      so that if an enemy is behind/below, we also chase them.
+    */
+
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const scoreDisplay = document.getElementById('score');
+    const livesDisplay = document.getElementById('lives');
+    const powerUpDisplay = document.getElementById('powerUp');
+    const topScoresList = document.getElementById('topScores');
+    const eventsLog = document.getElementById('eventsLog');
+
+    const W = canvas.width;
+    const H = canvas.height;
+
+    let topScores = [];
+    function updateTopScores(newScore) {
+        topScores.push(newScore);
+        topScores.sort((a,b) => b - a);
+        if(topScores.length > 5) {
+            topScores.length = 5;
+        }
+        topScoresList.innerHTML = '';
+        for(const s of topScores) {
+            const li = document.createElement('li');
+            li.textContent = s;
+            topScoresList.appendChild(li);
+        }
+    }
+
+    function logEvent(msg) {
+        const li = document.createElement('li');
+        li.textContent = msg;
+        eventsLog.prepend(li);
+        while(eventsLog.childElementCount>10) {
+            eventsLog.removeChild(eventsLog.lastChild);
+        }
+    }
+
+    // The G-6155 Interceptor data.
+    const player = {
+        x: W*0.5,
+        y: H*0.7,
+        width: 30,
+        height: 50,
+        speed: 2.5,
+        lives: 3,
+        score: 0,
+        shootCooldown: 0,
+        powerUp: null
+    };
+
+    let roadScroll = 0;
+    const roadSpeed = 2;
+
+    let enemies = [];
+    let bullets = [];
+    let enemyBullets = [];
+    let powerUps = [];
+    let bossHelicopter = null;
+
+    const enemySpawnInterval = 1500;
+    let lastEnemySpawnTime = 0;
+
+    const powerUpSpawnInterval = 5000;
+    let lastPowerUpSpawnTime = 0;
+
+    let bossSpawnScoreThreshold = 20000;
+    let bossActive = false;
+
+    const aiInterval = 300;
+    let lastAiDecision = 0;
+
+    let aiTarget = { x: W*0.5, y: H*0.3 };
+
+    function resetGame() {
+        updateTopScores(player.score);
+        logEvent("Game reset. Final score: "+player.score);
+        player.x = W*0.5;
+        player.y = H*0.7;
+        player.lives = 3;
+        player.score = 0;
+        player.shootCooldown = 0;
+        player.powerUp = null;
+        enemies = [];
+        bullets = [];
+        enemyBullets = [];
+        powerUps = [];
+        bossHelicopter = null;
+        bossActive = false;
+        bossSpawnScoreThreshold = 20000;
+        roadScroll = 0;
+    }
+
+    function spawnEnemy() {
+        const ex = 50 + Math.random()*(W-100);
+        const ey = H + 60;
+        const espeed = -(2 + Math.random()*2);
+        enemies.push({
+            x: ex,
+            y: ey,
+            width: 30,
+            height: 50,
+            speed: espeed,
+            shootCooldown: 3000 // enemies shoot less often initially
+        });
+    }
+
+    function spawnPowerUp() {
+        const possibleTypes = ["missile","oil","smoke"];
+        const t = possibleTypes[Math.floor(Math.random()*possibleTypes.length)];
+        const px = 50 + Math.random()*(W-100);
+        const py = H + 50;
+        const pspeed = -(1 + Math.random()*1.5);
+        powerUps.push({
+            x: px,
+            y: py,
+            width: 20,
+            height: 20,
+            speed: pspeed,
+            type: t
+        });
+    }
+
+    function spawnBoss() {
+        bossActive = true;
+        logEvent("A helicopter boss appears!");
+        bossHelicopter = {
+            x: W*0.5 - 40,
+            y: -80,
+            width: 80,
+            height: 40,
+            speed: 1,
+            health: 100,
+            droppingBomb: false,
+            bombCooldown: 2000
+        };
+    }
+
+    function isColliding(a,b) {
+        return (
+            a.x < b.x + b.width &&
+            a.x + a.width > b.x &&
+            a.y < b.y + b.height &&
+            a.y + a.height > b.y
+        );
+    }
+
+    function update(dt, timestamp) {
+        roadScroll += roadSpeed;
+        if(roadScroll>H) {
+            roadScroll-=H;
+        }
+
+        if(timestamp - lastAiDecision > aiInterval) {
+            playerAi();
+            lastAiDecision = timestamp;
+        }
+
+        updatePlayerPosition(dt);
+
+        const now = performance.now();
+        if(now - lastEnemySpawnTime>enemySpawnInterval) {
+            spawnEnemy();
+            lastEnemySpawnTime=now;
+        }
+        if(now - lastPowerUpSpawnTime>powerUpSpawnInterval) {
+            spawnPowerUp();
+            lastPowerUpSpawnTime=now;
+        }
+        if(!bossActive && player.score>bossSpawnScoreThreshold) {
+            spawnBoss();
+            bossSpawnScoreThreshold+=30000;
+        }
+
+        if(player.shootCooldown>0) {
+            player.shootCooldown-=dt;
+            if(player.shootCooldown<0) {
+                player.shootCooldown=0;
+            }
+        }
+
+        // player's bullets go up
+        for(const b of bullets) {
+            b.y-=b.speed;
+        }
+        bullets=bullets.filter(b=>b.y>-50);
+
+        // enemy bullets go down
+        for(const eb of enemyBullets) {
+            eb.y+=eb.speed;
+        }
+        enemyBullets=enemyBullets.filter(eb=>eb.y<H+50);
+
+        // enemies
+        for(const e of enemies) {
+            e.y+=e.speed;
+            enemyAi(e, dt);
+
+            // ramming check
+            if(isColliding(e, player)) {
+                if(e.x<player.x) {
+                    e.x-=1; // push them left
+                } else {
+                    e.x+=1; // push them right
+                }
+                player.lives-=0.02;
+            }
+        }
+
+        // if enemy is fully off the road => destroy
+        for(const e of enemies) {
+            if(e.x < -40 || e.x>W+40) {
+                e.y=-9999;
+                player.score+=50;
+                logEvent("Rammed an enemy off the road!");
+            }
+        }
+        enemies=enemies.filter(e=>e.y>-80);
+
+        // powerups
+        for(const p of powerUps) {
+            p.y+=p.speed;
+        }
+        powerUps=powerUps.filter(p=>p.y>-50);
+
+        for(const p of powerUps) {
+            if(isColliding(p, player)) {
+                player.powerUp = p.type;
+                logEvent("Picked up " + p.type + " power-up!");
+                p.y=-9999;
+            }
+        }
+
+        // bullet collisions with enemies
+        for(const b of bullets) {
+            for(const e of enemies) {
+                if(isColliding(b,e)) {
+                    e.y=-9999;
+                    b.y=-9999;
+                    player.score+=50;
+                    logEvent("Destroyed an enemy!");
+                }
+            }
+        }
+
+        // boss
+        if(bossActive && bossHelicopter) {
+            bossHelicopter.y+=bossHelicopter.speed;
+            bossHelicopter.bombCooldown-=dt;
+            if(bossHelicopter.bombCooldown<0) {
+                dropBombFromBoss();
+                bossHelicopter.bombCooldown=2000;
+            }
+            for(const b of bullets) {
+                if(isColliding(b,bossHelicopter)) {
+                    bossHelicopter.health-=10;
+                    b.y=-9999;
+                    if(bossHelicopter.health<=0) {
+                        player.score+=500;
+                        logEvent("Boss defeated!");
+                        bossHelicopter=null;
+                        bossActive=false;
+                    }
+                }
+            }
+        }
+
+        // enemy bullets vs player
+        for(const eb of enemyBullets) {
+            if(isColliding(eb, player)) {
+                player.lives-=1;
+                logEvent("You got hit by a bullet!");
+                eb.y=99999;
+            }
+        }
+
+        enemies=enemies.filter(e=>e.y>-9999);
+        bullets=bullets.filter(b=>b.y>-9999);
+        enemyBullets=enemyBullets.filter(eb=>eb.y<99999);
+        powerUps=powerUps.filter(p=>p.y>-9999);
+
+        if(player.lives<1) {
+            logEvent("You lost all lives.");
+            resetGame();
+        }
+
+        player.score+=dt*0.01;
+        scoreDisplay.textContent=Math.floor(player.score);
+        livesDisplay.textContent=Math.floor(player.lives);
+        powerUpDisplay.textContent=player.powerUp?player.powerUp:"None";
+    }
+
+    function dropBombFromBoss() {
+        enemyBullets.push({
+            x: bossHelicopter.x+bossHelicopter.width*0.5-3,
+            y: bossHelicopter.y+bossHelicopter.height,
+            width:10,
+            height:10,
+            speed:4
+        });
+        logEvent("Boss drops a bomb!");
+    }
+
+    function dropOilSlick() {
+        enemyBullets.push({
+            x: player.x+player.width*0.5-5,
+            y: player.y+player.height,
+            width:10,
+            height:10,
+            speed:2
+        });
+        logEvent("Deployed OIL slick.");
+        player.powerUp=null;
+    }
+
+    function deploySmokeScreen() {
+        enemyBullets.push({
+            x: player.x,
+            y: player.y+player.height,
+            width:30,
+            height:30,
+            speed:2
+        });
+        logEvent("Deployed SMOKE screen.");
+        player.powerUp=null;
+    }
+
+    function shootPlayerBullet() {
+        if(player.powerUp==="missile") {
+            bullets.push({
+                x: player.x+player.width*0.5-5,
+                y: player.y,
+                width:10,
+                height:20,
+                speed:12
+            });
+            logEvent("Fired a MISSILE!");
+            player.powerUp=null;
+        } else {
+            bullets.push({
+                x: player.x+player.width*0.5-3,
+                y: player.y,
+                width:6,
+                height:10,
+                speed:10
+            });
+            logEvent("Fired machine gun!");
+        }
+        player.shootCooldown=500;
+    }
+
+    function playerAi() {
+        // 1) check for bullet threats.
+        const threat = findBulletThreat();
+        if(threat) {
+            aiTarget = { x: player.x, y: player.y };
+            if(Math.abs(threat.x - player.x) < 80) {
+                if(threat.x < player.x) {
+                    aiTarget.x = player.x + 100;
+                } else {
+                    aiTarget.x = player.x - 100;
+                }
+            }
+            if(threat.y < player.y) {
+                aiTarget.y = player.y + 50;
+            } else {
+                aiTarget.y = player.y - 50;
+            }
+            return;
+        }
+
+        // 2) see if there's an enemy we can ram off the road.
+        const rammable = enemies.find(e => {
+            const dy = Math.abs(e.y - player.y);
+            const dx = e.x - player.x;
+            if(dy<50 && Math.abs(dx)<60) {
+                if(e.x<40 || e.x> (W-40)) {
+                    return true;
+                }
+            }
+            return false;
+        });
+        if(rammable) {
+            aiTarget.x = rammable.x;
+            aiTarget.y = rammable.y;
+            return;
+        }
+
+        // 3) chase the nearest enemy anywhere on screen (above or below)
+        let closestEnemy=null;
+        let closestDist=999999;
+        for(const e of enemies){
+            const dx=e.x-player.x;
+            const dy=e.y-player.y;
+            const dist=Math.hypot(dx,dy);
+            if(dist<closestDist){
+                closestDist=dist;
+                closestEnemy=e;
+            }
+        }
+        if(closestEnemy) {
+            aiTarget.x=closestEnemy.x;
+            // If the enemy is below the player, chase them down (aiTarget.y = e.y - 20),
+            // else chase them from behind (aiTarget.y = e.y+100)
+            if(closestEnemy.y > player.y) {
+                // chase downwards
+                aiTarget.y = closestEnemy.y - 20;
+            } else {
+                aiTarget.y= closestEnemy.y+100;
+            }
+
+            // Attempt to shoot if horizontally aligned.
+            if(Math.abs(closestEnemy.x-player.x)<40){
+                if(player.shootCooldown<=0){
+                    shootPlayerBullet();
+                }
+            }
+        } else {
+            aiTarget.x=W*0.5;
+            aiTarget.y=H*0.3;
+        }
+    }
+
+    function findBulletThreat() {
+        let minDist=999999;
+        let threat=null;
+        for(const b of enemyBullets) {
+            const dx = b.x - player.x;
+            const dy = b.y - player.y;
+            if(dy < 250 && dy > -80 && Math.abs(dx)<80) {
+                const dist = Math.hypot(dx, dy);
+                if(dist<minDist) {
+                    minDist=dist;
+                    threat=b;
+                }
+            }
+        }
+        return threat;
+    }
+
+    function enemyAi(e,dt) {
+        e.shootCooldown-=dt;
+        if(e.shootCooldown<0) {
+            e.shootCooldown=0;
+        }
+        // if player is behind them (y> e.y), chance to shoot
+        if(player.y>e.y) {
+            if(Math.abs(player.x-e.x)<40) {
+                if(e.shootCooldown<=0) {
+                    shootEnemyBullet(e);
+                    e.shootCooldown=5000; // enemies shoot less frequently
+                }
+            } else {
+                if(Math.abs(player.y-e.y)<100) {
+                    if(player.x>e.x) {
+                        e.x+=0.5;
+                    } else {
+                        e.x-=0.5;
+                    }
+                }
+            }
+        }
+    }
+
+    function shootEnemyBullet(e){
+        enemyBullets.push({
+            x:e.x+e.width*0.5-3,
+            y:e.y+e.height,
+            width:6,
+            height:10,
+            speed:7
+        });
+        logEvent("Enemy fired a bullet!");
+    }
+
+    function updatePlayerPosition(dt) {
+        const seconds=dt/1000;
+        const maxDist=player.speed*50*seconds;
+        const dx=aiTarget.x-player.x;
+        const dy=aiTarget.y-player.y;
+        const dist=Math.hypot(dx,dy);
+        if(dist>0.1){
+            const step=Math.min(dist,maxDist);
+            const nx=dx/dist;
+            const ny=dy/dist;
+            player.x+=nx*step;
+            player.y+=ny*step;
+        }
+        if(player.x<0) player.x=0;
+        if(player.x+player.width>W) player.x=W-player.width;
+        if(player.y<0) player.y=0;
+        if(player.y+player.height>H) player.y=H-player.height;
+    }
+
+    let lastTime=0;
+    function gameLoop(timestamp){
+        const dt=timestamp-lastTime;
+        lastTime=timestamp;
+        update(dt,timestamp);
+        draw();
+        requestAnimationFrame(gameLoop);
+    }
+
+    function draw() {
+        // fill entire background
+        ctx.fillStyle='#444';
+        ctx.fillRect(0,0,W,H);
+
+        // stripes for road
+        ctx.strokeStyle='#fff';
+        ctx.lineWidth=5;
+        ctx.setLineDash([20,20]);
+        ctx.lineDashOffset=roadScroll;
+        ctx.beginPath();
+        ctx.moveTo(W/2,0);
+        ctx.lineTo(W/2,H);
+        ctx.stroke();
+        ctx.closePath();
+
+        // draw player
+        ctx.fillStyle='#0f0';
+        ctx.fillRect(player.x,player.y,player.width,player.height);
+
+        // bullets
+        ctx.fillStyle='#ff0';
+        for(const b of bullets){
+            ctx.fillRect(b.x,b.y,b.width,b.height);
+        }
+
+        // enemies
+        ctx.fillStyle='#f00';
+        for(const e of enemies) {
+            ctx.fillRect(e.x,e.y,e.width,e.height);
+        }
+
+        // enemy bullets
+        ctx.fillStyle='#fff';
+        for(const eb of enemyBullets) {
+            ctx.fillRect(eb.x,eb.y,eb.width,eb.height);
+        }
+
+        // power ups
+        ctx.fillStyle='#0ff';
+        for(const p of powerUps) {
+            ctx.fillRect(p.x,p.y,p.width,p.height);
+        }
+
+        // boss helicopter
+        if(bossActive && bossHelicopter) {
+            ctx.fillStyle='#999';
+            ctx.fillRect(bossHelicopter.x,bossHelicopter.y,bossHelicopter.width,bossHelicopter.height);
+        }
+    }
+
+    resetGame();
+    requestAnimationFrame(gameLoop);
+    </script>
+</body>
+</html>
+
